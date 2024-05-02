@@ -29,6 +29,10 @@
 #include "ns3/object.h"
 #include "ns3/packet.h"
 #include "ns3/simulator.h"
+#include "ns3/flow-id-tag.h"
+#include "ns3/hash.h"
+#include "ns3/tcp-header.h"
+#include "ns3/udp-header.h"
 
 #include <iomanip>
 #include <vector>
@@ -39,6 +43,8 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("Ipv4GlobalRouting");
 
 NS_OBJECT_ENSURE_REGISTERED(Ipv4GlobalRouting);
+const uint8_t TCP_PROT_NUMBER = 6;
+const uint8_t UDP_PROT_NUMBER = 17;
 
 TypeId
 Ipv4GlobalRouting::GetTypeId()
@@ -53,6 +59,11 @@ Ipv4GlobalRouting::GetTypeId()
                           BooleanValue(false),
                           MakeBooleanAccessor(&Ipv4GlobalRouting::m_randomEcmpRouting),
                           MakeBooleanChecker())
+            .AddAttribute("PerflowEcmpRouting",
+                  "Set to true if flow are randomly routed among ECMP",
+                   BooleanValue (false),
+                   MakeBooleanAccessor (&Ipv4GlobalRouting::m_perFlowEcmpRouting),
+                   MakeBooleanChecker ())
             .AddAttribute("RespondToInterfaceEvents",
                           "Set to true if you want to dynamically recompute the global routes upon "
                           "Interface notification events (up/down, or add/remove address)",
@@ -64,6 +75,7 @@ Ipv4GlobalRouting::GetTypeId()
 
 Ipv4GlobalRouting::Ipv4GlobalRouting()
     : m_randomEcmpRouting(false),
+      m_perFlowEcmpRouting (false),
       m_respondToInterfaceEvents(false)
 {
     NS_LOG_FUNCTION(this);
@@ -128,7 +140,7 @@ Ipv4GlobalRouting::AddASExternalRouteTo(Ipv4Address network,
 }
 
 Ptr<Ipv4Route>
-Ipv4GlobalRouting::LookupGlobal(Ipv4Address dest, Ptr<NetDevice> oif)
+Ipv4GlobalRouting::LookupGlobal(Ipv4Address dest, Ptr<Packet> packet, const Ipv4Header &header, uint32_t flowId, Ptr<NetDevice> oif)
 {
     NS_LOG_FUNCTION(this << dest << oif);
     NS_LOG_LOGIC("Looking for route for destination " << dest);
@@ -208,6 +220,10 @@ Ipv4GlobalRouting::LookupGlobal(Ipv4Address dest, Ptr<NetDevice> oif)
         if (m_randomEcmpRouting)
         {
             selectIndex = m_rand->GetInteger(0, allRoutes.size() - 1);
+        }
+         else if (m_perFlowEcmpRouting && flowId != 0) // If the flow id is 0, it may be the socket setup endpoint request, we simply return the first
+        {                                           // available route to indicate the address is not local
+          selectIndex = flowId % allRoutes.size(); // here flowId is already hashed
         }
         else
         {
@@ -443,6 +459,12 @@ Ipv4GlobalRouting::RouteOutput(Ptr<Packet> p,
                                Ptr<NetDevice> oif,
                                Socket::SocketErrno& sockerr)
 {
+    NS_LOG_FUNCTION (this << p << &header << oif << &sockerr);
+    uint32_t flowId = 0;
+    if (m_perFlowEcmpRouting && p != NULL) {
+     NS_ASSERT(m_randomEcmpRouting == false);
+     flowId = GetTupleValue(header, p);
+    }
     NS_LOG_FUNCTION(this << p << &header << oif << &sockerr);
     //
     // First, see if this is a multicast packet we have a route for.  If we
@@ -457,7 +479,7 @@ Ipv4GlobalRouting::RouteOutput(Ptr<Packet> p,
     // See if this is a unicast packet we have a route for.
     //
     NS_LOG_LOGIC("Unicast destination- looking up");
-    Ptr<Ipv4Route> rtentry = LookupGlobal(header.GetDestination(), oif);
+    Ptr<Ipv4Route> rtentry = LookupGlobal(header.GetDestination(), p, header, flowId, oif);
     if (rtentry)
     {
         sockerr = Socket::ERROR_NOTERROR;
@@ -468,9 +490,48 @@ Ipv4GlobalRouting::RouteOutput(Ptr<Packet> p,
     }
     return rtentry;
 }
+uint32_t
+Ipv4GlobalRouting::GetTupleValue (const Ipv4Header &header, Ptr<const Packet> ipPayload)
+{
 
+    std::stringstream hash_string;
+    hash_string << header.GetSource ().Get ();
+    hash_string << header.GetDestination ().Get ();
+    hash_string << header.GetProtocol ();
+    switch (header.GetProtocol ())
+    {
+    case UDP_PROT_NUMBER:
+      {
+        UdpHeader udpHeader;
+        ipPayload->PeekHeader (udpHeader);
+        NS_LOG_DEBUG ("Found UDP proto and header: " << 
+                       udpHeader.GetSourcePort () << ":" <<  
+                       udpHeader.GetDestinationPort ());
+        hash_string << udpHeader.GetSourcePort ();
+        hash_string << udpHeader.GetDestinationPort ();
+        break;
+      }
+    case TCP_PROT_NUMBER:
+      {
+        TcpHeader tcpHeader;
+        ipPayload->PeekHeader (tcpHeader);
+        NS_LOG_DEBUG ("Found TCP proto and header: " << 
+                       tcpHeader.GetSourcePort () << ":" <<  
+                       tcpHeader.GetDestinationPort ());
+        hash_string << tcpHeader.GetSourcePort ();
+        hash_string << tcpHeader.GetDestinationPort ();
+        break;
+      }
+    default:
+      {
+        NS_LOG_DEBUG ("Udp or Tcp header not found");
+        break;
+      }
+    }
+    return Hash32 (hash_string.str ());
+}
 bool
-Ipv4GlobalRouting::RouteInput(Ptr<const Packet> p,
+Ipv4GlobalRouting::RouteInput(Ptr<const Packet> packet,
                               const Ipv4Header& header,
                               Ptr<const NetDevice> idev,
                               const UnicastForwardCallback& ucb,
@@ -478,11 +539,17 @@ Ipv4GlobalRouting::RouteInput(Ptr<const Packet> p,
                               const LocalDeliverCallback& lcb,
                               const ErrorCallback& ecb)
 {
-    NS_LOG_FUNCTION(this << p << header << header.GetSource() << header.GetDestination() << idev
+    NS_LOG_FUNCTION(this << packet << header << header.GetSource() << header.GetDestination() << idev
                          << &lcb << &ecb);
     // Check if input device supports IP
     NS_ASSERT(m_ipv4->GetInterfaceForDevice(idev) >= 0);
     uint32_t iif = m_ipv4->GetInterfaceForDevice(idev);
+    Ptr<Packet> p = ConstCast<Packet> (packet);
+    uint32_t flowId = 0;
+      if (m_perFlowEcmpRouting && p != NULL) {
+        NS_ASSERT(m_randomEcmpRouting == false);
+        flowId = GetTupleValue(header, p);
+      }
 
     if (m_ipv4->IsDestinationAddress(header.GetDestination(), iif))
     {
@@ -512,7 +579,7 @@ Ipv4GlobalRouting::RouteInput(Ptr<const Packet> p,
     }
     // Next, try to find a route
     NS_LOG_LOGIC("Unicast destination- looking up global route");
-    Ptr<Ipv4Route> rtentry = LookupGlobal(header.GetDestination());
+    Ptr<Ipv4Route> rtentry = LookupGlobal(header.GetDestination(), p, header, flowId);
     if (rtentry)
     {
         NS_LOG_LOGIC("Found unicast destination- calling unicast callback");

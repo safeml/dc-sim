@@ -1237,6 +1237,12 @@ class TcpSocketBase : public TcpSocket
      */
     static uint32_t SafeSubtraction(uint32_t a, uint32_t b);
 
+    void AttachFlowId (Ptr<Packet> packet, const Ipv4Address &saddr, const Ipv4Address &daddr,
+          uint16_t sport, uint16_t dport);
+
+    uint32_t CalFlowId (const Ipv4Address &saddr, const Ipv4Address &daddr,
+          uint16_t sport, uint16_t dport);
+
     /**
      * \brief Notify Pacing
      */

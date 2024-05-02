@@ -61,8 +61,9 @@
 #include "ns3/simulator.h"
 #include "ns3/trace-source-accessor.h"
 #include "ns3/uinteger.h"
-
+#include "ns3/flow-id-tag.h"
 #include <algorithm>
+
 #include <math.h>
 
 namespace ns3
@@ -1451,6 +1452,11 @@ TcpSocketBase::DoForwardUp(Ptr<Packet> packet, const Address& fromAddress, const
             h.SetWindowSize(AdvertisedWindowSize());
             AddOptions(h);
             m_txTrace(p, h, this);
+            if (m_endPoint)
+            {
+              TcpSocketBase::AttachFlowId (p, m_endPoint->GetLocalAddress (),
+                      m_endPoint->GetPeerAddress (), tcpHeader.GetSourcePort (), tcpHeader.GetDestinationPort ()); //non coupable
+            }
             m_tcp->SendPacket(p, h, toAddress, fromAddress, m_boundnetdevice);
         }
         break;
@@ -2837,6 +2843,8 @@ TcpSocketBase::SendEmptyPacket(uint8_t flags)
 
     if (m_endPoint != nullptr)
     {
+        TcpSocketBase::AttachFlowId (p, m_endPoint->GetLocalAddress (),
+                         m_endPoint->GetPeerAddress (), header.GetSourcePort (), header.GetDestinationPort ()); //coupable
         m_tcp->SendPacket(p,
                           header,
                           m_endPoint->GetLocalAddress(),
@@ -3218,6 +3226,9 @@ TcpSocketBase::SendDataPacket(SequenceNumber32 seq, uint32_t maxSize, bool withA
 
     if (m_endPoint)
     {
+
+        TcpSocketBase::AttachFlowId (p, m_endPoint->GetLocalAddress (),
+                         m_endPoint->GetPeerAddress (), header.GetSourcePort (), header.GetDestinationPort ());
         m_tcp->SendPacket(p,
                           header,
                           m_endPoint->GetLocalAddress(),
@@ -3934,6 +3945,8 @@ TcpSocketBase::PersistTimeout()
 
     if (m_endPoint != nullptr)
     {
+        TcpSocketBase::AttachFlowId (p, m_endPoint->GetLocalAddress (),
+                         m_endPoint->GetPeerAddress (), tcpHeader.GetSourcePort (), tcpHeader.GetDestinationPort ());
         m_tcp->SendPacket(p,
                           tcpHeader,
                           m_endPoint->GetLocalAddress(),
@@ -4584,6 +4597,43 @@ TcpSocketBase::IsPacingEnabled() const
         }
     }
     return false;
+}
+
+void
+TcpSocketBase::AttachFlowId (Ptr<Packet> packet,
+        const Ipv4Address &saddr, const Ipv4Address &daddr, uint16_t sport, uint16_t dport)
+{
+  // const static uint8_t PROT_NUMBER = 6;
+  // XXX Per flow ECMP support
+  // Calculate the flow id and store it in the packet flow id packet tag
+  // NOTE Here we do not use the byte tag since we want the flow id tag to be applied to each packet
+  // after TCP fragmentation
+
+  // uint32_t flowId = 0;
+
+  // flowId ^= saddr.Get();
+  // flowId ^= daddr.Get();
+  // flowId ^= sport;
+  // flowId ^= (dport << 16);
+  // flowId += PROT_NUMBER;
+
+  uint32_t flowId = TcpSocketBase::CalFlowId (saddr, daddr, sport, dport);
+
+  packet->AddPacketTag(FlowIdTag(flowId)); 
+}
+
+uint32_t
+TcpSocketBase::CalFlowId (const Ipv4Address &saddr, const Ipv4Address &daddr,
+          uint16_t sport, uint16_t dport)
+{
+  std::stringstream hash_string;
+  hash_string << saddr.Get ();
+  hash_string << daddr.Get ();
+  //hash_string << 6; //TCP prot number
+  //hash_string << sport;
+  hash_string << dport;
+
+  return Hash32 (hash_string.str ());
 }
 
 void
