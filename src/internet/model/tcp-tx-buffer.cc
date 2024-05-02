@@ -787,7 +787,6 @@ TcpTxBuffer::Update(const TcpOptionSack::SackList& list, const Callback<void, Tc
     NS_LOG_INFO("Updating scoreboard, got " << list.size() << " blocks to analyze");
 
     uint32_t bytesSacked = 0;
-
     for (auto option_it = list.begin(); option_it != list.end(); ++option_it)
     {
         PacketList::iterator item_it = m_sentList.begin();
@@ -866,7 +865,9 @@ TcpTxBuffer::Update(const TcpOptionSack::SackList& list, const Callback<void, Tc
         UpdateLostCount();
     }
 
-    NS_ASSERT((*(m_sentList.begin()))->m_sacked == false);
+    if (m_sentList.size() != 0) {
+        NS_ASSERT((*(m_sentList.begin()))->m_sacked == false);
+    }
     NS_ASSERT_MSG(m_sentSize >= m_sackedOut + m_lostOut, *this);
     // NS_ASSERT (list.size () == 0 || modified);   // Assert for duplicated SACK or
     //  impossiblity to map the option into the sent blocks
