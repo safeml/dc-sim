@@ -969,8 +969,10 @@ int main (int argc, char *argv[])
 
     NS_LOG_INFO ("Initialize CDF table");
     struct cdf_table* cdfTable = new cdf_table ();
-    init_cdf (cdfTable);
-    load_cdf (cdfTable, cdfFileName.c_str ());
+    if (!useCdf) {
+	init_cdf (cdfTable);
+	load_cdf (cdfTable, cdfFileName.c_str ());
+    }
 
     NS_LOG_INFO ("Calculating request rate");
     double requestRate = load * LEAF_SERVER_CAPACITY * SERVER_COUNT / oversubRatio / (8 * AVG_FILE_SIZE) / SERVER_COUNT;
