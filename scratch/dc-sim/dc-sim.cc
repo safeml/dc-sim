@@ -419,19 +419,16 @@ int main (int argc, char *argv[])
     //     Config::SetDefault ("ns3::TcpSocket::ConnTimeout", TimeValue (MilliSeconds (40))); // THIS LIGNE IS A PROBLEM
     //}
 
-    //** YAHOO
     std::string tcpTypeId = "TcpNewReno";
     Config::SetDefault("ns3::TcpL4Protocol::SocketType", StringValue("ns3::" + tcpTypeId));
-    //** END YAHOO
 
     Config::SetDefault ("ns3::TcpSocket::InitialCwnd", UintegerValue (10));
     //Config::SetDefault ("ns3::TcpSocketBase::MinRto", TimeValue (MilliSeconds (5)));
     Config::SetDefault ("ns3::TcpSocketBase::MinRto", TimeValue (Seconds (0.5)));
     //Config::SetDefault ("ns3::TcpSocketBase::ClockGranularity", TimeValue (MicroSeconds (100)));
 
-    //** YAHOO
+    //** TODO verify
     // Config::SetDefault ("ns3::RttEstimator::InitialEstimation", TimeValue (MicroSeconds (80))); //test 3
-    //** END YAHOO
 
     Config::SetDefault ("ns3::TcpSocket::SndBufSize", UintegerValue (4194304));
 
