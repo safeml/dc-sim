@@ -4,7 +4,7 @@ If this is the first time you must build ns3:
 
 `./ns3 configure --build-profile=debug #if you want to debug the program`
 
-`./ns3 configure --build-profile=debug #if you just want to run the simulations`
+`./ns3 configure --build-profile=optimized --enable-logs #if you just want to run the simulations`
 
 Then build it with 
 
