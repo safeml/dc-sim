@@ -38,6 +38,7 @@
 
 #define AVG_FILE_SIZE 300000 //0.3MB
 
+using namespace std;
 using namespace ns3;
 
 NS_LOG_COMPONENT_DEFINE ("CongaSimulationLarge");
