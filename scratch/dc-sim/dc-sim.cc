@@ -9,6 +9,7 @@
 #include "ns3/ipv4-static-routing-helper.h"
 #include "ns3/link-monitor-module.h"
 #include "ns3/traffic-control-module.h"
+#include "ns3/random-variable-stream.h"
 
 #include <vector>
 #include <map>
@@ -19,7 +20,7 @@
 #include <fstream>
 #include <string>
 
-#include "gen.h"
+//#include "gen.h"
 
 #define LINK_CAPACITY_BASE    1000000          // 1Mbps
 #define BUFFER_SIZE 250                           // 250 packets
@@ -76,13 +77,13 @@ void split(const string& str, const string& delimiters , vector<string>& tokens)
 
 // Port from Traffic Generator
 // Acknowledged to https://github.com/HKUST-SING/TrafficGenerator/blob/master/src/common/common.c
-double poission_gen_interval(double avg_rate)
-{
-    if (avg_rate > 0)
-        return -logf(1.0 - (double)rand() / RAND_MAX) / avg_rate;
-    else
-        return 0;
-}
+//double poission_gen_interval(double avg_rate)
+//{
+//    if (avg_rate > 0)
+//        return -logf(1.0 - (double)rand() / RAND_MAX) / avg_rate;
+//    else
+//        return 0;
+//}
 
 template<typename T>
 T rand_range (T min, T max)
@@ -90,8 +91,8 @@ T rand_range (T min, T max)
     return min + ((double)max - min) * rand () / RAND_MAX;
 }
 
-uint16_t install_applications (int fromLeafId, NodeContainer servers, double requestRate,
-                               long &flowCount, long &totalFlowSize, int SERVER_COUNT, int LEAF_COUNT, double START_TIME, double END_TIME, double FLOW_LAUNCH_END_TIME, uint32_t applicationPauseThresh, uint32_t applicationPauseTime, ExpoGen expoGen, std::map<uint16_t, ApplicationContainer>& portSinkMap, uint16_t port_start)
+uint16_t install_applications (int fromLeafId, NodeContainer servers, /*double requestRate,*/
+                               long &flowCount, long &totalFlowSize, int SERVER_COUNT, int LEAF_COUNT, double START_TIME, double END_TIME, double FLOW_LAUNCH_END_TIME, uint32_t applicationPauseThresh, uint32_t applicationPauseTime, Ptr<ExponentialRandomVariable> filesizeVariable, Ptr<ExponentialRandomVariable> interarrivalVariable /*ExpoGen expoGen*/, std::map<uint16_t, ApplicationContainer>& portSinkMap, uint16_t port_start)
 {
     NS_LOG_INFO ("Install applications:");
     uint16_t port = port_start;
@@ -99,7 +100,9 @@ uint16_t install_applications (int fromLeafId, NodeContainer servers, double req
     {
         int fromServerIndex = fromLeafId * SERVER_COUNT + i;
 
-        double startTime = START_TIME + poission_gen_interval (requestRate);
+        //double startTime = START_TIME + poission_gen_interval (requestRate);
+	double interTime = interarrivalVariable->GetValue();
+	double startTime = START_TIME + interTime;
         while (startTime < FLOW_LAUNCH_END_TIME)
         {
             flowCount ++;
@@ -118,7 +121,8 @@ uint16_t install_applications (int fromLeafId, NodeContainer servers, double req
             BulkSendHelper source ("ns3::TcpSocketFactory", InetSocketAddress (destAddress, port));
             uint32_t flowSize = 0;
 
-            flowSize = expoGen.randomNumber();
+            //flowSize = expoGen.randomNumber();
+	    flowSize = filesizeVariable->GetValue();
 
             totalFlowSize += flowSize;
             source.SetAttribute ("SendSize", UintegerValue (PACKET_SIZE));
@@ -146,7 +150,8 @@ uint16_t install_applications (int fromLeafId, NodeContainer servers, double req
                          << flowSize << " [start time: " << startTime <<"]");
 
 
-            startTime += poission_gen_interval (requestRate);
+            //startTime += poission_gen_interval (requestRate);
+	    startTime += interarrivalVariable->GetValue();
         }
     }
 
@@ -216,6 +221,14 @@ int main (int argc, char *argv[])
 #if 1
     LogComponentEnable ("CongaSimulationLarge", LOG_LEVEL_INFO);
 #endif
+
+    // Set the seed and run number for reproducibility
+    RngSeedManager::SetSeed (1);  // Set seed to 1
+    RngSeedManager::SetRun (1);   // Set run number to 1
+
+    Ptr<ExponentialRandomVariable> filesizeVariable = CreateObject<ExponentialRandomVariable> ();
+    filesizeVariable->SetAttribute ("Mean", DoubleValue (AVG_FILE_SIZE));
+
     // Command line parameters parsing
     std::string id = "0";
     std::string runModeStr = "Conga";
@@ -264,7 +277,7 @@ int main (int argc, char *argv[])
 
     bool enableFastReConnection = false;
 
-    ExpoGen expoGen = ExpoGen(AVG_FILE_SIZE);
+    //ExpoGen expoGen = ExpoGen(AVG_FILE_SIZE);
     std::map<uint16_t, ApplicationContainer> portSinkMap;
 
     bool enableFlowFile = false;
@@ -328,6 +341,16 @@ int main (int argc, char *argv[])
     uint64_t SPINE_LEAF_CAPACITY = spineLeafCapacity * LINK_CAPACITY_BASE;
     uint64_t LEAF_SERVER_CAPACITY = leafServerCapacity * LINK_CAPACITY_BASE;
     Time LINK_LATENCY = MicroSeconds (linkLatency);
+
+    double oversubRatio = static_cast<double>(SERVER_COUNT * LEAF_SERVER_CAPACITY) / (SPINE_LEAF_CAPACITY * SPINE_COUNT * LINK_COUNT);
+    NS_LOG_INFO ("Over-subscription ratio: " << oversubRatio);
+
+    NS_LOG_INFO ("Calculating request rate");
+    double requestRate = load * LEAF_SERVER_CAPACITY * SERVER_COUNT / oversubRatio / (8 * AVG_FILE_SIZE) / SERVER_COUNT;
+    NS_LOG_INFO ("Average request rate: " << requestRate << " per second");
+
+    Ptr<ExponentialRandomVariable> interarrivalVariable = CreateObject<ExponentialRandomVariable> ();
+    interarrivalVariable->SetAttribute ("Mean", DoubleValue (1.0/requestRate));
 
     RunMode runMode;
     std::vector<Flow> flows[255]; //max 256 leafs
@@ -726,12 +749,12 @@ int main (int argc, char *argv[])
         Ipv4GlobalRoutingHelper::PopulateRoutingTables ();
     }
 
-    double oversubRatio = static_cast<double>(SERVER_COUNT * LEAF_SERVER_CAPACITY) / (SPINE_LEAF_CAPACITY * SPINE_COUNT * LINK_COUNT);
-    NS_LOG_INFO ("Over-subscription ratio: " << oversubRatio);
+    //double oversubRatio = static_cast<double>(SERVER_COUNT * LEAF_SERVER_CAPACITY) / (SPINE_LEAF_CAPACITY * SPINE_COUNT * LINK_COUNT);
+    //NS_LOG_INFO ("Over-subscription ratio: " << oversubRatio);
 
-    NS_LOG_INFO ("Calculating request rate");
-    double requestRate = load * LEAF_SERVER_CAPACITY * SERVER_COUNT / oversubRatio / (8 * AVG_FILE_SIZE) / SERVER_COUNT;
-    NS_LOG_INFO ("Average request rate: " << requestRate << " per second");
+    //NS_LOG_INFO ("Calculating request rate");
+    //double requestRate = load * LEAF_SERVER_CAPACITY * SERVER_COUNT / oversubRatio / (8 * AVG_FILE_SIZE) / SERVER_COUNT;
+    //NS_LOG_INFO ("Average request rate: " << requestRate << " per second");
 
     NS_LOG_INFO ("Initialize random seed: " << randomSeed);
     if (randomSeed == 0)
@@ -755,7 +778,7 @@ int main (int argc, char *argv[])
     		port_s += install_applications_from_traffic(fromLeafId, servers, flowCount, totalFlowSize, SERVER_COUNT, START_TIME, END_TIME, applicationPauseThresh, applicationPauseTime, portSinkMap, port_s, flows[fromLeafId]);
     		
     	} else {
-    		port_s += install_applications(fromLeafId, servers, requestRate, flowCount, totalFlowSize, SERVER_COUNT, LEAF_COUNT, START_TIME, END_TIME, FLOW_LAUNCH_END_TIME, applicationPauseThresh, applicationPauseTime, expoGen, portSinkMap, port_s);	
+    		port_s += install_applications(fromLeafId, servers, /*requestRate,*/ flowCount, totalFlowSize, SERVER_COUNT, LEAF_COUNT, START_TIME, END_TIME, FLOW_LAUNCH_END_TIME, applicationPauseThresh, applicationPauseTime, filesizeVariable /*expoGen*/,  interarrivalVariable, portSinkMap, port_s);	
     	}
     	NS_LOG_INFO("port after call leaf " << fromLeafId << " : " << port_s);
         
