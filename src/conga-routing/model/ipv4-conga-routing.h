@@ -33,6 +33,11 @@ struct CongaRouteEntry {
   uint32_t port;
 };
 
+// represents a port; and the probability that the packet will be routed throught it
+struct PortChance {
+  int port;
+  double proba; // between 0 and 1
+};
 class Ipv4CongaRouting : public Ipv4RoutingProtocol
 {
 public:
@@ -67,9 +72,20 @@ public:
   void InitCongestion (uint32_t destLeafId, uint32_t port, uint32_t congestion);
 
   void EnableEcmpMode ();
+  std::map<uint32_t, std::map<uint32_t, std::pair<Time, uint32_t>>>* getToTable();
 
+  void setPrintToTable(bool set);
+  void setPrintFromTable(bool set);
+  bool isLeaf();
+
+  int getLeafId(); // returns -1 if switch is not a leaf
+  void setOverrideMode(bool set);
+  bool isOverrideMode();
+  // set the probability of a new flowlet being assigned to a port
+  bool setPortProbability(int dstLeaf, std::vector<PortChance> probabilities);
+  
   void EnableLogging ();
-
+  
   /* Inherit From Ipv4RoutingProtocol */
   Ptr<Ipv4Route> RouteOutput (Ptr<Packet> p, const Ipv4Header &header, Ptr<NetDevice> oif, Socket::SocketErrno &sockerr);
   bool RouteInput(Ptr<const Packet> p,
@@ -92,6 +108,8 @@ public:
 private:
 
   // ------ Parameters ------
+  // If set to true, conga will route packet based on a probability table
+  bool m_override_mode;
 
   // Used to determine whether this switch is leaf switch
   bool m_isLeaf;
@@ -155,6 +173,10 @@ private:
   // Flowlet Table
   std::map<uint32_t, Flowlet *> m_flowletTable;
 
+  // port probabilities, only used in override mode
+  // each dest leaf can contain a vector of probabilites
+  // map dst leaf -> list of port with probabilities for each
+  std::map<uint32_t, std::vector<PortChance>> m_portProbas;
   // Parameters
   // DRE
   std::map<uint32_t, uint32_t> m_XMap;
@@ -178,6 +200,11 @@ private:
 
   Ptr<Ipv4Route> ConstructIpv4Route (uint32_t port, Ipv4Address destAddress);
 
+  // Debug use
+  void PrintCongaToLeafTable ();
+  void PrintCongaFromLeafTable ();
+  void PrintFlowletTable ();
+  void PrintDreTable ();
 };
 
 }
