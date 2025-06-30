@@ -10,7 +10,8 @@
 #include "ns3/link-monitor-module.h"
 #include "ns3/traffic-control-module.h"
 #include "ns3/random-variable-stream.h"
-
+#include "ns3/opengym-module.h"
+#include "./mygym.h"
 #include <vector>
 #include <map>
 #include <utility>
@@ -40,6 +41,8 @@
 
 using namespace std;
 using namespace ns3;
+
+Ipv4CongaRoutingHelper congaRoutingHelper; // Global definition XX TODO
 
 NS_LOG_COMPONENT_DEFINE ("CongaSimulationLarge");
 
@@ -222,7 +225,7 @@ int main (int argc, char *argv[])
 #if 1
     LogComponentEnable ("CongaSimulationLarge", LOG_LEVEL_INFO);
 #endif
-
+    
     // Set the seed and run number for reproducibility
     RngSeedManager::SetSeed (1);  // Set seed to 1
     RngSeedManager::SetRun (1);   // Set run number to 1
@@ -234,14 +237,14 @@ int main (int argc, char *argv[])
     std::string id = "0";
     std::string runModeStr = "Conga";
     unsigned randomSeed = 0;
-    double load = 0.0;
+    double load = 0.7; //changing it to 0.2 as the defautl value
     std::string transportProt = "Tcp";
 
     // The simulation starting and ending time
     double START_TIME = 0.0;
-    double END_TIME = 0.25;
+    double END_TIME = 40.0;
 
-    double FLOW_LAUNCH_END_TIME = 0.1;
+    double FLOW_LAUNCH_END_TIME = 35.0;
 
     uint32_t linkLatency = 10;
 
@@ -282,6 +285,12 @@ int main (int argc, char *argv[])
     std::map<uint16_t, ApplicationContainer> portSinkMap;
 
     bool enableFlowFile = false;
+
+    //ns3gym params
+    uint32_t openGymPort = 5555;
+    uint32_t simSeed = 0;
+    double statsIntervalVal = 0.3;
+
     std::string flowFile;
 
     CommandLine cmd;
@@ -331,13 +340,23 @@ int main (int argc, char *argv[])
 
     cmd.AddValue ("writePcap", "Write pcap files", writePcap);
 
-    cmd.Parse (argc, argv);
+    cmd.AddValue ("openGymPort", "Port number for OpenGym env. Default: 5555", openGymPort);
+    cmd.AddValue ("simSeed", "Seed for random generator. Default: 1", simSeed);
+    cmd.Parse(argc, argv);
+
     NS_LOG_INFO ("Spine leaf capacity" << spineLeafCapacity);
     NS_LOG_INFO ("load: " << load);
     NS_LOG_INFO ("Asym reduction factor: " << asymReduction);
     NS_LOG_INFO ("runMode is " << runModeStr);
 	NS_LOG_INFO ("Using flow file ? " << enableFlowFile);
+    
+    // ns3-gym env variables
+    Time envStepTime = Seconds(statsIntervalVal); //seconds, ns3gym env step time interval
 
+    //***** NS3-GYM interface environment ******
+    Ptr<OpenGymInterface> openGymInterface = CreateObject<OpenGymInterface> (openGymPort);
+    Ptr<MyGymEnv> myGymEnv = CreateObject<MyGymEnv> (envStepTime);
+    myGymEnv->SetOpenGymInterface(openGymInterface);
 
     uint64_t SPINE_LEAF_CAPACITY = spineLeafCapacity * LINK_CAPACITY_BASE;
     uint64_t LEAF_SERVER_CAPACITY = leafServerCapacity * LINK_CAPACITY_BASE;
@@ -483,7 +502,7 @@ int main (int argc, char *argv[])
     NS_LOG_INFO ("Install Internet stacks");
     InternetStackHelper internet;
     Ipv4StaticRoutingHelper staticRoutingHelper;
-    Ipv4CongaRoutingHelper congaRoutingHelper;
+    //Ipv4CongaRoutingHelper congaRoutingHelper;
     Ipv4GlobalRoutingHelper globalRoutingHelper;
 
     if (runMode == CONGA || runMode == CONGA_FLOW || runMode == CONGA_ECMP)
@@ -794,7 +813,12 @@ int main (int argc, char *argv[])
     Ptr<FlowMonitor> flowMonitor;
     FlowMonitorHelper flowHelper;
     flowMonitor = flowHelper.InstallAll();
-
+    Ptr<FlowClassifier> flowClassifier = flowHelper.GetClassifier();
+    //store flowMonitor, probes, classifier pointers in MyGymEnv
+    myGymEnv->SetFlowMonitor(flowMonitor);
+    //myGymEnv->SetFlowProbes(allFlowProbes);
+    myGymEnv->SetFlowClassifier(flowClassifier);
+    
     NS_LOG_INFO ("Enabling link monitor");
     if (writePcap) {
         p2p.EnablePcap(runModeStr + "_servers", servers, true);
@@ -891,6 +915,11 @@ int main (int argc, char *argv[])
     NS_LOG_INFO ("Start simulation");
     Simulator::Stop (Seconds (END_TIME));
     Simulator::Run ();
+
+    // Ending simulation
+    openGymInterface->NotifySimulationEnd();
+
+
     std::map<FlowId, FlowMonitor::FlowStats> stats = flowMonitor->GetFlowStats ();
 
     /* Do not change the output because the content is parsed by script */ 
@@ -935,7 +964,8 @@ int main (int argc, char *argv[])
 
     flowMonitor->SerializeToXmlFile(flowMonitorFilename.str (), true, true);
     linkMonitor->OutputToFile (linkMonitorFilename.str (), &LinkMonitor::DefaultFormat);
-
+    
+    
     Simulator::Destroy ();
     NS_LOG_INFO ("Stop simulation");
 }
