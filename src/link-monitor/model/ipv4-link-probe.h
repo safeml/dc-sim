@@ -22,6 +22,8 @@ public:
 
   Ipv4LinkProbe (Ptr<Node> node, Ptr<LinkMonitor> linkMonitor);
 
+  void SetDataRate (uint32_t interface, DataRate dataRate);
+
   void SetDataRateAll (DataRate dataRate);
 
   void SetCheckTime (Time checkTime);
