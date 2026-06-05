@@ -83,6 +83,7 @@ public:
   bool isOverrideMode();
   // set the probability of a new flowlet being assigned to a port
   bool setPortProbability(int dstLeaf, std::vector<PortChance> probabilities);
+  std::map<uint32_t, std::vector<PortChance>> getPortProbabilities();
   
   void EnableLogging ();
   

@@ -69,6 +69,21 @@ Ipv4CongaRoutingHelper::setPortProbability(int srcLeaf, int dstLeaf, std::vector
 	return true;
 }
 
+std::map<int, std::map<uint32_t, std::vector<PortChance>>>
+Ipv4CongaRoutingHelper::getAllLeafPortProbabilities() {
+
+	NS_LOG_LOGIC("\n\n");
+	std::map<int, std::map<uint32_t, std::vector<PortChance>>> allProbas; // map leaf src id -> port probas per destination
+	for (auto routing : allRoutings) {
+			int srcLeafId = routing->getLeafId();
+			if (srcLeafId == -1) { // its a spine, skip
+				continue;
+			}
+			allProbas[srcLeafId] = routing->getPortProbabilities();
+	}
+	return allProbas;
+}
+
 void 
 Ipv4CongaRoutingHelper::setOverrideMode(bool set) {
 	for (auto routing : allRoutings) {

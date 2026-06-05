@@ -181,6 +181,10 @@ Ipv4CongaRouting::setPortProbability(int dstLeaf, std::vector<PortChance> probab
   return true;
 }
 
+std::map<uint32_t, std::vector<PortChance>> Ipv4CongaRouting::getPortProbabilities() {
+  return m_portProbas;
+}
+
 void
 Ipv4CongaRouting::EnableLogging ()
 {

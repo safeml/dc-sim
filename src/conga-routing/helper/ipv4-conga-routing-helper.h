@@ -47,6 +47,7 @@ public:
    return false if a leaf id is invalid
   * */
   bool setPortProbability(int srcLeaf, int dstLeaf, std::vector<PortChance> probabilities);
+  std::map<int, std::map<uint32_t, std::vector<PortChance>>> getAllLeafPortProbabilities();
 	/*
 		Set override mode of all conga leaf switches created with this helper
 	*/
