@@ -2,6 +2,7 @@
 
 #include "ns3/object.h"
 #include "ns3/core-module.h"
+#include "ns3/point-to-point-module.h"
 #include "ns3/wifi-module.h"
 #include "ns3/node-list.h"
 #include "ns3/log.h"
@@ -10,6 +11,9 @@
 #include <cmath>
 #include "mygym.h"
 #include "ns3/ipv4-conga-routing-helper.h"
+
+#include "ns3/applications-module.h"
+#include <algorithm>
 
 extern ns3::Ipv4CongaRoutingHelper congaRoutingHelper;
 
@@ -38,8 +42,21 @@ void
 MyGymEnv::ScheduleNextStateRead ()
 {
   NS_LOG_FUNCTION (this);
-  Simulator::Schedule (m_interval, &MyGymEnv::ScheduleNextStateRead, this);
+
+  UpdateEpisodeDone();
   Notify();
+
+  if (!m_episodeDone) 
+  {
+    Simulator::Schedule (m_interval, &MyGymEnv::ScheduleNextStateRead, this);
+  }
+  else
+  {
+    NS_LOG_UNCOND ("RL episode done at " << Simulator::Now().GetSeconds()
+                   << "s; no more OpenGym notifications will be scheduled.");
+  }
+  // Simulator::Schedule (m_interval, &MyGymEnv::ScheduleNextStateRead, this);
+  // Notify();
 }
 
 MyGymEnv::~MyGymEnv ()
@@ -69,13 +86,19 @@ MyGymEnv::GetActionSpace()
 {
   NS_LOG_FUNCTION (this);
   if (m_isDQN == 0) {
-    uint32_t n_actions = 16;
+    uint32_t n_actions = m_leafCount * (m_leafCount - 1); //16 ; // TODO FIX !!
        // NS_LOG_UNCOND ("GetActionSpace: " << space);
     float low = -1.0;
     float high = 1.0;
     std::vector<uint32_t> shape = {n_actions,};
     std::string dtype = TypeNameGet<float> ();
     Ptr<OpenGymBoxSpace> space = CreateObject<OpenGymBoxSpace> (low, high, shape, dtype);
+
+    // Initialize m_lastActions with zeros
+    if (m_lastActions.empty()) {
+      m_lastActions.assign(n_actions, 0.0f);
+    }
+
     return space;
   } else {
     std::cout << "***DQN*** " << m_isDQN << " " << m_DQN_actions.size() << std::endl;
@@ -88,24 +111,42 @@ Ptr<OpenGymSpace>
 MyGymEnv::GetObservationSpace()
 {
   NS_LOG_FUNCTION (this);
-  uint32_t parameterNum = 32;//8;//5;//10;
+  // uint32_t parameterNum = m_leafCount * (m_leafCount - 1) * m_spineCount * m_linkCount; //32;//8;//5;//10;
+
+  uint32_t congaSize = m_leafCount * (m_leafCount - 1) * m_spineCount * m_linkCount; // the CE metrics from CONGA agents
+  uint32_t queueSize = m_leafCount * m_spineCount * m_linkCount * 2;
+  uint32_t actionSize = m_leafCount * (m_leafCount - 1); // TODO FIX !!
+
+  uint32_t parameterNum = congaSize + queueSize + actionSize;
+
   float low = 0.0;
   float high = 100.0;
   std::vector<uint32_t> shape = {parameterNum,};
   std::string dtype = TypeNameGet<double> ();
   Ptr<OpenGymBoxSpace> space = CreateObject<OpenGymBoxSpace> (low, high, shape, dtype);
-  NS_LOG_UNCOND ("GetObservationSpace: " << space);
+  NS_LOG_UNCOND ("GetObservationSpace: " << space << " (Total size: " << parameterNum << ")");
   return space;
 }
+
+void
+MyGymEnv::AddQueueDevice(Ptr<NetDevice> device) {
+  m_leafQueueDevices.push_back(device);
+} 
 
 bool
 MyGymEnv::GetGameOver()
 {
-  NS_LOG_FUNCTION (this);
-  bool isGameOver = false;
 
-  NS_LOG_UNCOND ("MyGetGameOver: " << isGameOver);
-  return isGameOver;
+  NS_LOG_FUNCTION (this);
+  UpdateEpisodeDone();
+  NS_LOG_UNCOND ("MyGetGameOver: " << m_episodeDone);
+  return m_episodeDone;
+
+  // NS_LOG_FUNCTION (this);
+  // bool isGameOver = false;
+
+  // NS_LOG_UNCOND ("MyGetGameOver: " << isGameOver);
+  // return isGameOver;
 }
 
 
@@ -113,11 +154,19 @@ Ptr<OpenGymDataContainer>
 MyGymEnv::GetObservation()
 {
   NS_LOG_FUNCTION (this);
-  uint32_t parameterNum = 32;//8; //5;//10;
+  // uint32_t parameterNum = m_leafCount * (m_leafCount - 1) * m_spineCount * m_linkCount; //32;//8; //5;//10; // number of paths between leafs
+
+  uint32_t congaSize = m_leafCount * (m_leafCount - 1) * m_spineCount * m_linkCount;
+  uint32_t queueSize = m_leafCount * m_spineCount * m_linkCount * 2;
+  uint32_t actionSize = m_leafCount * (m_leafCount - 1); // TODO FIX !!
+
+  uint32_t parameterNum = congaSize + queueSize + actionSize;
+
   double arrivals = 0.0;
   double departures = 0.0;
   ns3::Time currentTime = Simulator::Now();
   double now = currentTime.GetSeconds();
+  NS_LOG_INFO("* GetObservation at  : " << now);
    
   std::vector<uint32_t> shape = {parameterNum,};
 
@@ -133,18 +182,53 @@ MyGymEnv::GetObservation()
       NS_LOG_INFO("	-- dst : " << dstLeaf.first); 
       for (auto port : dstLeaf.second) {
         CongestionInfo congestion = port.second;
-        NS_LOG_UNCOND("		port " << port.first << ", ce:" << congestion.CE);
+        NS_LOG_INFO("		port " << port.first << ", ce:" << congestion.CE);
         //box->AddValue(congestion.CE);
       }
     }
   }
-  for (int i = 0; i < 4; i++) {
-       for (int j = 0; j < 4; j++) {
-          for (int k = 9; k <= 10; k++) {
+
+  // CONGA CE values
+  for (int i = 0; i < m_leafCount; i++) {
+       for (int j = 0; j < m_leafCount; j++) {
+         if (i == j) continue;
+          for (int k = 9; k <= 10; k++) { // TODO FIX
             box->AddValue((double)table[i][j][k].CE);
           }
        }
   }
+
+  // Local Leaf Queue Depths
+  for (auto const& dev : m_leafQueueDevices) {
+    Ptr<PointToPointNetDevice> p2pDev = DynamicCast<PointToPointNetDevice>(dev);
+    if (p2pDev) {
+      Ptr<Queue<Packet>> q = p2pDev->GetQueue();
+      double qDepth = (double)  q->GetNPackets();
+      box->AddValue(qDepth);
+      NS_LOG_INFO("Queue device " << dev << " has " << qDepth << " packets in queue.");
+    } else {
+      NS_LOG_WARN("NetDevice " << dev << " does not have a Queue.");
+      box->AddValue(0.0); // Add a default value if no queue is found
+    }
+  }
+
+  // Last actions
+  for (float val : m_lastActions) {
+    box->AddValue((double)val);
+  }
+
+  std::map<int, std::map<uint32_t, std::vector<PortChance>>> probas = congaRoutingHelper.getAllLeafPortProbabilities();
+    NS_LOG_INFO("#### Port chances:");
+    for (auto srcLeaf : probas) {
+      NS_LOG_INFO(" ## Leaf src: "<<srcLeaf.first);
+      for (auto dstChances : srcLeaf.second) {
+          NS_LOG_INFO("  * dst: "<<dstChances.first);
+          for (auto portChance : dstChances.second) {
+            NS_LOG_INFO("     - port: "<<portChance.port<<" | proba = "<<portChance.proba);
+          }
+      }
+    }
+
          
 
   // what is the worst congestion from leaf 0 to leaf 1 on port 9 ?
@@ -208,7 +292,8 @@ MyGymEnv::GetReward()
        //if (m_lostPackets == 0.0) reward=0.0;
        //else reward =  -(1.0 - m_throughput_norm);
        //reward = -(1.0 - m_throughput);
-       reward = m_throughput/100.0;
+       reward = m_throughput;
+       //reward = m_throughput/100.0; // activate this when m_throughput is aggregate traffic
        reward = reward/coeff;
        reward_name = "throughput";
        break;
@@ -229,6 +314,30 @@ MyGymEnv::GetReward()
        reward_name = "NotFound";
        break;
   }
+
+ /** **************************************************************************************************************************** */
+ /** To following block might help reducing total number of steps and hence FCT. set to 0 weights if m_stopWhenNoTraffic is false */
+ /** In training with step size = 0.3s and load=0.5 and sim time = 60s. results where the same */
+ if (m_last_number_flows > 0)
+ {
+   reward -= m_activeStepPenalty; 
+ }
+
+ if (m_totalExpectedFlows > 0 && m_newlyCompletedFlows > 0)
+ {
+   reward += m_completionBonusWeight *
+             static_cast<float>(m_newlyCompletedFlows) /
+             static_cast<float>(m_totalExpectedFlows);
+ }
+
+ if (m_episodeDone && !m_terminalRewardGiven)
+ {
+   double denom = std::max(m_endTime - m_startTime, 1e-9);
+   double finishNorm = std::min(std::max((m_finishTime - m_startTime) / denom, 0.0), 1.0);
+   reward += m_terminalMakespanWeight * static_cast<float>(1.0 - finishNorm);
+   m_terminalRewardGiven = true;
+ }
+ /** *********************************************************************************************************************** */
  
   if (now != 0) m_sum_reward += reward;
   NS_LOG_UNCOND ("RewardType: " << reward_name);
@@ -242,7 +351,21 @@ std::string
 MyGymEnv::GetExtraInfo()
 {
   NS_LOG_FUNCTION (this);
-  std::string myInfo = "info";
+  //std::string myInfo = "info";
+
+  // Create a JSON-like string
+  std::stringstream ss;
+  ss << "{"
+     << "\"latency\": " << m_latency << ", "
+     << "\"avg_throughput\": " << (m_total_throughput / m_stats_count) << ", "
+     << "\"avg_log_throughput\": " << (m_total_log_throughput / m_stats_count) << ", "
+     << "\"avg_perflow_throughput\": " << (m_total_perflow_throughput / m_stats_count) << ", "
+     << "\"nb_flow\": " << m_last_number_flows << ", "
+     << "\"loss\": " << m_lostPackets // << ", "
+    //  << "\"satisfaction\": " << m_sum_demand_satisfaction << ", "
+    //  << "\"load\": " << m_load
+     << "}";
+  std::string myInfo = ss.str();
   NS_LOG_UNCOND("MyGetExtraInfo: " << myInfo);
   return myInfo;
 }
@@ -261,10 +384,14 @@ MyGymEnv::ExecuteActions(Ptr<OpenGymDataContainer> action)
     //setPortProbability allows to set the probability of a new flowlet/flow being assigned to a port, it takes a list of ports with probabilities for each.
     //it only works in override mode (setOverrideMode(true))
 
-    congaRoutingHelper.setOverrideMode(true); // necessary
-    for (int i = 0; i < 4; i++) {
-       for (int j = 0; j < 4; j++) {
-            double prob = (1.0 + actionVector.at(i*j))/2.0;
+    m_lastActions = actionVector; // store the last actions for observation
+
+    congaRoutingHelper.setOverrideMode(true); // XXX TODO verify as should be already set once in dc-sim.cc in DRL mode
+    for (int i = 0; i < m_leafCount; i++) {
+       for (int j = 0; j < m_leafCount; j++) {
+            if (i == j) continue;
+            int actionIndex = j < i ? i * (m_leafCount-1) + j : i * (m_leafCount - 1) + (j - 1); // XXX RECHECK
+            double prob = (1.0 + actionVector.at(actionIndex))/2.0;
             if (prob < 0) prob = 0;
             if (prob > 1) prob = 1;
           //if (i != j) {
@@ -306,6 +433,21 @@ MyGymEnv::ExecuteActions(Ptr<OpenGymDataContainer> action)
   return true;
 }
 
+void
+MyGymEnv::SetLeafCount(int leafCount) {
+  m_leafCount = leafCount;
+}
+
+void
+MyGymEnv::SetSpineCount(int spineCount) {
+  m_spineCount = spineCount;
+}
+
+void
+MyGymEnv::SetLinkCount(int linkCount) {
+  m_linkCount = linkCount;
+}
+
 void 
 MyGymEnv::SetFlowMonitor(Ptr<FlowMonitor> flowMonitor)
 {
@@ -316,6 +458,119 @@ void
 MyGymEnv::SetFlowClassifier(Ptr<FlowClassifier> flowClassifier)
 {
   m_flowClassifier = flowClassifier;
+}
+
+void
+MyGymEnv::SetFlowLaunchEndTime(double flowLaunchEndTime)
+{
+  m_flowLaunchEndTime = flowLaunchEndTime;
+}
+
+void
+MyGymEnv::SetStopWhenNoTraffic(bool stopWhenNoTraffic)
+{
+  m_stopWhenNoTraffic = stopWhenNoTraffic;
+}
+
+void
+MyGymEnv::SetExpectedFlowSizes(const std::map<uint16_t, uint32_t>& expectedFlowSizes)
+{
+  m_expectedFlowSizes = expectedFlowSizes;
+  m_totalExpectedFlows = static_cast<uint32_t>(m_expectedFlowSizes.size());
+}
+
+void
+MyGymEnv::SetPortSinkMap(const std::map<uint16_t, ApplicationContainer>& portSinkMap)
+{
+  m_portSinkMap = portSinkMap;
+}
+
+void MyGymEnv::SetSimulationTimes(double startTime, double endTime) {
+  m_startTime = startTime;
+  m_endTime = endTime;
+}
+void MyGymEnv::SetRewardShaping(double activeStepPenalty,
+                        double completionBonusWeight,
+                        double terminalMakespanWeight) {
+      m_activeStepPenalty = activeStepPenalty;
+      m_completionBonusWeight = completionBonusWeight;
+      m_terminalMakespanWeight = terminalMakespanWeight;
+}
+
+uint32_t
+MyGymEnv::UpdateFlowCompletionStats()
+{
+  uint32_t completed = 0;
+  uint32_t newlyCompleted = 0;
+
+  for (auto const& kv : m_expectedFlowSizes)
+  {
+    uint16_t port = kv.first;
+    uint32_t expectedBytes = kv.second;
+
+    auto sinkIt = m_portSinkMap.find(port);
+    if (sinkIt == m_portSinkMap.end() || sinkIt->second.GetN() == 0)
+    {
+      continue;
+    }
+
+    Ptr<PacketSink> sink = DynamicCast<PacketSink>(sinkIt->second.Get(0));
+    if (sink == 0)
+    {
+      continue;
+    }
+
+    if (sink->GetTotalRx() >= expectedBytes)
+    {
+      completed++;
+      if (m_completedPorts.find(port) == m_completedPorts.end())
+      {
+        newlyCompleted++;
+        m_completedPorts.insert(port);
+      }
+    }
+  }
+
+  m_completedExpectedFlows = completed;
+  m_newlyCompletedFlows = newlyCompleted;
+  return newlyCompleted;
+}
+
+bool
+MyGymEnv::UpdateEpisodeDone()
+{
+  if (!m_stopWhenNoTraffic || m_episodeDone)
+  {
+    return m_episodeDone;
+  }
+
+  double now = Simulator::Now().GetSeconds();
+
+  // Do not terminate before the last scheduled flow arrival time.
+  if (now < m_flowLaunchEndTime + m_idleGrace.GetSeconds())
+  {
+    return false;
+  }
+
+  if (m_expectedFlowSizes.empty())
+  {
+    return false;
+  }
+
+
+  UpdateFlowCompletionStats();
+  m_episodeDone = (m_completedExpectedFlows == m_expectedFlowSizes.size());
+
+  if (m_episodeDone)
+  {
+    m_finishTime = now;
+    NS_LOG_UNCOND ("All expected flows completed at " << now
+                  << "s: " << m_completedExpectedFlows << "/"
+                  << m_expectedFlowSizes.size());
+  }
+
+  return m_episodeDone;
+  
 }
 
 double 
@@ -350,6 +605,8 @@ MyGymEnv::CalculateUtility(int dst_port, double step_size, double rx_data, doubl
 void
 MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
 {
+  //! TODO need to review this method as several metrics are either not used or miscalculated. 
+  // Currently tests where made with throughput as the main reward.
   
   // get access, internet and mpls link capacities from config -- in bps
   uint64_t accessLinkCapacity = 1000000;//config.parameters["simulation.accessLink.dataRateBps"]; 
@@ -370,6 +627,7 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
   int64_t aggregate_jitter = 0;
   uint32_t aggregate_lostPackets = 0;
   double aggregate_throughput = 0;
+  double aggregate_log_throughput = 0;
   uint32_t aggregate_rxPackets = 0;
   double aggregate_link_util = 0;
   uint32_t background_bits = 0;
@@ -379,15 +637,25 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
   int total_departures = 0;
 
   m_sum_demand_satisfaction = 0;
+
+  m_newlyCompletedFlows = 0;
   // Collect specific data for each flow of the semi-simulation
   for (auto it = stats.begin(); it != stats.end(); ++it) {
     
     Ipv4FlowClassifier::FiveTuple fiveTuple = classifier->FindFlow(it->first); 
     uint32_t rxPackets = it->second.rxPackets - lastStats[it->first].rxPackets;
 
+    // NS_LOG_INFO ("   ****** Port : " << fiveTuple.destinationPort);
+
     //focus only on active flows by checking rxPackets delta from the last time. 
     // But sometimes they can be 0 even for active flows.
     if (1) {
+
+      // do not include flows created by ns3 (ACK) or reverse traffic (destination port > 39000) as they can be misclassified and distort the stats.
+      if (fiveTuple.destinationPort > 39000 || fiveTuple.destinationPort < 10000) {
+        // NS_LOG_INFO ("Skipping reverse traffic");
+        continue;
+      }
      
      if (rxPackets != 0) {  
       aggregate_rxPackets += rxPackets;
@@ -404,9 +672,12 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
       double throughput 
         = (it->second.rxBytes - lastStats[it->first].rxBytes) * 8.0
         /m_interval.GetSeconds();
+      double throughputMbps =
+        std::max(throughput / 1e6, 1e-3);
       aggregate_throughput += throughput;
+      aggregate_log_throughput += log(throughputMbps);
       //std::cout<< it->second.rxBytes <<" "<< lastStats[it->first].rxBytes<<" ";
-      m_sum_demand_satisfaction += CalculateUtility(fiveTuple.destinationPort, step_size, (it->second.rxBytes - lastStats[it->first].rxBytes) * 8.0, cbrDataRateBps); 
+      m_sum_demand_satisfaction += CalculateUtility(fiveTuple.destinationPort, step_size, (it->second.rxBytes - lastStats[it->first].rxBytes) * 8.0, cbrDataRateBps); // XXX this is not correct as flows do not have constant bitrate
       
   
      number_flows++; //Now will calculate only active flows
@@ -414,10 +685,11 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
      else {
       // rx packets delta was 0 thus calculate recent departures
       total_departures++; 
-
      }
     } 
+    
   }
+
   //The next function also calculates m_internet_load and m_mpls_load
   //demand_flows = GetDemandFlows(step_size, cbrDataRateBps);
   //if (demand_flows == 0.0) demand_flows = 1.0;
@@ -437,6 +709,12 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
   aggregate_latency = aggregate_latency/aggregate_rxPackets;
   aggregate_lostPackets = aggregate_lostPackets;
   aggregate_throughput = aggregate_throughput;
+
+  m_total_throughput += aggregate_throughput;
+  m_total_perflow_throughput += number_flows > 0 ? aggregate_throughput / number_flows : 0.0;
+  m_total_log_throughput += aggregate_log_throughput;
+
+  m_stats_count++;
   
   double total_remaining_flows = ((500.0/552.0)*m_load/cbrDataRateBps);
   // Display in real time the data
@@ -447,8 +725,8 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
   std::cout << "  Overall Throughput: " << aggregate_throughput << std::endl;
   std::cout << "  Overall  Number flows (remaining): " << number_flows << "(" <<total_remaining_flows<<")"<< std::endl;
   std::cout << "  Overall  rx Packets: " << aggregate_rxPackets << std::endl;
-  std::cout << "  +++Arrivals: " << m_recent_arrivals << std::endl;
-  std::cout << "  ---Departures: " << m_recent_departures << std::endl;
+  // std::cout << "  +++Arrivals: " << m_recent_arrivals << std::endl;
+  // std::cout << "  ---Departures: " << m_recent_departures << std::endl;
   
   ns3::Time currentTime = Simulator::Now();
   std::cout << "Demand Flows: "<< demand_flows<< " Demand Satisfaction: "<< m_sum_demand_satisfaction <<std::endl;
@@ -456,6 +734,10 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
 
   //store last stats to get delta if needed.
   lastStats = stats;
+
+  // Track flow completions for the completion bonus and early termination.
+  UpdateFlowCompletionStats();
+  UpdateEpisodeDone();
   
   //env->m_latency = aggregate_latency;
   //env->m_jitter = aggregate_jitter;
@@ -466,7 +748,9 @@ MyGymEnv::GetFlowStatistics (Ptr<MyGymEnv> env)
   m_jitter = aggregate_jitter/1000000000.0;
   if (aggregate_rxPackets == 0) m_lostPackets = 0.0;
   else m_lostPackets = (double) aggregate_lostPackets/(double)aggregate_rxPackets;
-  m_throughput = aggregate_throughput/10000000.0;
+  //m_throughput = aggregate_throughput/10000000.0; // aggregate throughput. worse the oer flow as we maximize capacity usage but does not guarantee good performance for individual flows. 
+  // m_throughput = number_flows > 0 ? aggregate_log_throughput / number_flows : 0.0; // average per flow log throughput --> does not give better results
+  m_throughput = number_flows > 0 ? aggregate_throughput / number_flows /10000000.0 : 0.0; // average per flow throughput
   //m_throughput_norm = aggregate_throughput/((double)(internetLinkCapacity) + (double)(mplsLinkCapacity));
   std::cout << "load:"<< m_load << std::endl;
   std::cout << "actual ratio:"<< m_ratio_actual << std::endl;
