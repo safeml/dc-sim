@@ -1073,23 +1073,23 @@ int main (int argc, char *argv[])
     for (std::map<FlowId, FlowMonitor::FlowStats>::const_iterator iter = stats.begin (); iter != stats.end (); ++iter) {
         Ipv4FlowClassifier::FiveTuple t = classifier->FindFlow (iter->first);
         if (t.destinationPort <= 39000) { //only what is sent , not sent back
-          NS_LOG_UNCOND("Flow ID: " << iter->first << " Src Addr " << t.sourceAddress << " Dst Addr " << t.destinationAddress);
-          NS_LOG_UNCOND("Tx Packets = " << iter->second.txPackets);
-          NS_LOG_UNCOND("Rx Packets = " << iter->second.rxPackets);
-          NS_LOG_UNCOND("Lost Packets = " << iter->second.lostPackets);
-          NS_LOG_UNCOND("Dropped Packets = " << std::accumulate(iter->second.packetsDropped.begin(), iter->second.packetsDropped.end(),0));
-          NS_LOG_UNCOND("Dropped Bytes = " << std::accumulate(iter->second.bytesDropped.begin(), iter->second.bytesDropped.end(),0));
-          NS_LOG_UNCOND("Start Tx: " << iter->second.timeFirstTxPacket.GetSeconds() << " Last Tx: " << iter->second.timeLastTxPacket.GetSeconds());
-          NS_LOG_UNCOND("Start Rx: " << iter->second.timeFirstRxPacket.GetSeconds() << " Last Rx: " << iter->second.timeLastRxPacket.GetSeconds());
-          NS_LOG_UNCOND("Start Time: " << iter->second.timeFirstTxPacket.GetSeconds() << " Time: " << iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds());
-          NS_LOG_UNCOND("Total Size rx=" << iter->second.rxBytes << ", tx=" << iter->second.txBytes);
+          //NS_LOG_UNCOND("Flow ID: " << iter->first << " Src Addr " << t.sourceAddress << " Dst Addr " << t.destinationAddress);
+          //NS_LOG_UNCOND("Tx Packets = " << iter->second.txPackets);
+          //NS_LOG_UNCOND("Rx Packets = " << iter->second.rxPackets);
+          //NS_LOG_UNCOND("Lost Packets = " << iter->second.lostPackets);
+          //NS_LOG_UNCOND("Dropped Packets = " << std::accumulate(iter->second.packetsDropped.begin(), iter->second.packetsDropped.end(),0));
+          //NS_LOG_UNCOND("Dropped Bytes = " << std::accumulate(iter->second.bytesDropped.begin(), iter->second.bytesDropped.end(),0));
+          //NS_LOG_UNCOND("Start Tx: " << iter->second.timeFirstTxPacket.GetSeconds() << " Last Tx: " << iter->second.timeLastTxPacket.GetSeconds());
+          //NS_LOG_UNCOND("Start Rx: " << iter->second.timeFirstRxPacket.GetSeconds() << " Last Rx: " << iter->second.timeLastRxPacket.GetSeconds());
+          //NS_LOG_UNCOND("Start Time: " << iter->second.timeFirstTxPacket.GetSeconds() << " Time: " << iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds());
+          //NS_LOG_UNCOND("Total Size rx=" << iter->second.rxBytes << ", tx=" << iter->second.txBytes);
           
           double duration = iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds();
           // in bits
           double throughput = duration > 0 ? iter->second.rxBytes * 8.0 / duration : 0;
           double throughputKbps = throughput / 1024.0;
 
-          NS_LOG_UNCOND("Throughput: " << throughputKbps  << " Kbps");
+          //NS_LOG_UNCOND("Throughput: " << throughputKbps  << " Kbps");
           sum_duration += duration;
           sum_throughput += throughput;
           sum_pondered_throughput += throughput * iter->second.rxBytes;
@@ -1097,7 +1097,7 @@ int main (int argc, char *argv[])
 
           Ptr<PacketSink> sink = DynamicCast<PacketSink> (portSinkMap[t.destinationPort].Get (0));
           uint64_t sinkRx = sink->GetTotalRx();
-          NS_LOG_UNCOND("Total Bytes Received from sink: " << sinkRx);
+          //NS_LOG_UNCOND("Total Bytes Received from sink: " << sinkRx);
 
           // results.log format: src dst rx tx b t fs b.fs
           resFile << t.sourceAddress << " " 
