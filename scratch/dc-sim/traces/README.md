@@ -1,6 +1,6 @@
 # Evaluation traces
 
-The traffic traces used for the benchmarks in deliverable D4.1. Each is one sample of the training traffic
+The traffic traces used for the benchmarks. Each is one sample of the training traffic
 generator (Poisson flow arrivals per server until 35 s, exponential sizes with mean 300 KB, destination uniform
 among the servers of the other leaves); the agents never saw them during training.
 
