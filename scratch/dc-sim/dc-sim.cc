@@ -45,6 +45,8 @@ using namespace std;
 using namespace ns3;
 
 Ipv4CongaRoutingHelper congaRoutingHelper; // Global definition XX TODO
+// flow port -> (source leaf, destination leaf), filled where flows are installed; passed to MyGymEnv for per-pair rewards
+std::map<uint16_t, std::pair<uint32_t, uint32_t>> portLeafPairMap;
 
 NS_LOG_COMPONENT_DEFINE ("CongaSimulationLarge");
 
@@ -133,8 +135,8 @@ double& lastScheduledFlowStartTime/*, std::ofstream &flowFile*/)
 	        flowSize = filesizeVariable->GetValue();
 
             // ----------------------- Write file -----------------------
-            // flowFile << i << " "
-            //             << (destServerIndex % SERVER_COUNT) << " "
+            // flowFile << fromServerIndex /*i*/ << " "
+            //             << destServerIndex /*(destServerIndex % SERVER_COUNT)*/ << " "
             //             << startTime << " "
             //             << port << " "
             //             << flowSize << std::endl;
@@ -162,11 +164,12 @@ double& lastScheduledFlowStartTime/*, std::ofstream &flowFile*/)
             portSinkMap[port] = sinkApp;
 
             portFlowSizeMap[port] = flowSize;
+            portLeafPairMap[port] = std::make_pair((uint32_t) fromLeafId, (uint32_t) (destServerIndex / SERVER_COUNT));
             lastScheduledFlowStartTime = std::max(lastScheduledFlowStartTime, startTime);
 
-            NS_LOG_INFO ("\tFlow from server: " << fromServerIndex << " to server: "
-                         << destServerIndex << " on port: " << port << " with flow size: "
-                         << flowSize << " [start time: " << startTime <<"]");
+            // NS_LOG_INFO ("\tFlow from server: " << fromServerIndex << " to server: "
+            //              << destServerIndex << " on port: " << port << " with flow size: "
+            //              << flowSize << " [start time: " << startTime <<"]");
 
 
             //startTime += poission_gen_interval (requestRate);
@@ -185,17 +188,19 @@ double& lastScheduledFlowStartTime) {
 		port++;
 		// flowCount++;
 		int fromServerIndex, destServerIndex;
+        fromServerIndex = f.src_server;
+		destServerIndex = f.dst_server;
 		//TODO make this apply to more than 2 leaf
-		if (fromLeafId == 0) {
-				fromServerIndex = 0 * SERVER_COUNT + f.src_server;
-				destServerIndex = 1 * SERVER_COUNT + f.dst_server;	
-		} else if (fromLeafId == 1) {
-				fromServerIndex = 1 * SERVER_COUNT + f.src_server;
-				destServerIndex = 0 * SERVER_COUNT + f.dst_server;	
-		} else {
-			NS_LOG_WARN("cannot use traffic file for more than 2 leafs");
-			exit(1);
-		}
+		// if (fromLeafId == 0) {
+		// 		fromServerIndex = 0 * SERVER_COUNT + f.src_server;
+		// 		destServerIndex = 1 * SERVER_COUNT + f.dst_server;	
+		// } else if (fromLeafId == 1) {
+		// 		fromServerIndex = 1 * SERVER_COUNT + f.src_server;
+		// 		destServerIndex = 0 * SERVER_COUNT + f.dst_server;	
+		// } else {
+		// 	NS_LOG_WARN("cannot use traffic file for more than 2 leafs");
+		// 	exit(1);
+		// }
 		
 		//NS_LOG_INFO("fromServerIndex=" << fromServerIndex << ", destServerIndex=" << destServerIndex);
 
@@ -227,11 +232,12 @@ double& lastScheduledFlowStartTime) {
         portSinkMap[f.port] = sinkApp;
 
         portFlowSizeMap[f.port] = f.flowsize;
+        portLeafPairMap[f.port] = std::make_pair((uint32_t) (fromServerIndex / SERVER_COUNT), (uint32_t) (destServerIndex / SERVER_COUNT));
         lastScheduledFlowStartTime = std::max(lastScheduledFlowStartTime, f.start_time);
 		
-		NS_LOG_INFO ("\tFlow from server: " << f.src_server << " to server: "
-		                         << f.dst_server << " on port: " << f.port << " with flow size: "
-		                         << f.flowsize << " [start time: " << f.start_time <<"]");
+		// NS_LOG_INFO ("\tFlow from server: " << f.src_server << " to server: "
+		//                          << f.dst_server << " on port: " << f.port << " with flow size: "
+		//                          << f.flowsize << " [start time: " << f.start_time <<"]");
 		//NS_LOG_INFO(f.src_server << " " << f.dst_server << " " << f.start_time << " " << f.port << " " << f.flowsize);
 		flowCount ++;
 	}
@@ -260,6 +266,11 @@ int main (int argc, char *argv[])
     unsigned randomSeed = 0;
     // unsigned randomSeed = 0;
     double load = 0.5; //changing it to 0.2 as the defautl value
+    
+    
+
+
+
     std::string transportProt = "Tcp";
 
     // The simulation starting and ending time
@@ -276,8 +287,8 @@ int main (int argc, char *argv[])
     uint32_t asymCapacityPoss = 40;  // 40 %
 
     int SERVER_COUNT = 8;
-    int SPINE_COUNT = 2;
-    int LEAF_COUNT = 2;
+    int SPINE_COUNT = 4;
+    int LEAF_COUNT = 4;
     int LINK_COUNT = 1;
 
     uint64_t spineLeafCapacity = 10;
@@ -289,7 +300,7 @@ int main (int argc, char *argv[])
     bool enableLargeDupAck = false;
     bool writePcap = false;
 
-    uint32_t congaFlowletTimeout = 50000; // set to high value to work on flow level (safer)
+    uint32_t congaFlowletTimeout = 50000; // 50 ms; 60000000 (60 s) gives one flowlet per flow
 
     bool enableRandomDrop = false;
     double randomDropRate = 0.005; // 0.5%
@@ -310,13 +321,19 @@ int main (int argc, char *argv[])
     double lastScheduledFlowStartTime = START_TIME;
 
     bool enableFlowFile = false;
+    bool writeFlowXml = false; // FlowMonitor XML and link-monitor files, about 30 MB per run
+    bool queueObsAvg = false;  // DRL: report queue depths averaged over the step (sampled every 10 ms) instead of a snapshot
+    bool criticExtras = true;  // DRL: append [load, unfinished flows/100] to the observation, for the critic only
+    bool perDestAction = false; // DRL: one split per (source, destination) leaf pair (L(L-1)S values, 48 at 4x4) instead of per source leaf (LS, 16)
+    double minLoad = 0.4;      // training traffic (no trace): load drawn uniformly in [minLoad, maxLoad] per episode
+    double maxLoad = 0.6;
 
     //ns3gym params
     uint32_t openGymPort = 5555;
     uint32_t simSeed = 0;
     double statsIntervalVal = 0.3; //seconds !IMPORTANT this should be consistent with num_steps in ppo_cleanrl.py as it determines the step time of the ns3gym env and hence the total number of steps per episode (END_TIME/step_time). Also in generate_ppo_traces.py need to update num_steps and ns3env.Ns3Env(stepTime=X) accordingly.
 
-    std::string flowFile = "generated_flows.txt"; // used with enableFlowFile to evaluate and benchmark approach
+    std::string flowFile = "traces/4x4/trace_4x4_load0.5_eval.txt"; // trace replayed with enableFlowFile, relative to the working directory
 
     CommandLine cmd;
     cmd.AddValue ("ID", "Running ID", id);
@@ -362,6 +379,12 @@ int main (int argc, char *argv[])
 
     cmd.AddValue ("enableFlowFile", "Use predefined flows", enableFlowFile);
     cmd.AddValue ("flowFile", "Flow file to use", flowFile);
+    cmd.AddValue ("writeFlowXml", "Write FlowMonitor XML and link-monitor output", writeFlowXml);
+    cmd.AddValue ("queueObsAvg", "DRL: average queue depths over each step instead of a snapshot", queueObsAvg);
+    cmd.AddValue ("criticExtras", "DRL: append load and unfinished-flow count to the observation", criticExtras);
+    cmd.AddValue ("perDestAction", "DRL: one split per (source, destination) leaf pair instead of per source leaf", perDestAction);
+    cmd.AddValue ("minLoad", "Training traffic: lowest load drawn per episode (ignored with a flow file)", minLoad);
+    cmd.AddValue ("maxLoad", "Training traffic: highest load drawn per episode (ignored with a flow file)", maxLoad);
 
     cmd.AddValue ("writePcap", "Write pcap files", writePcap);
 
@@ -370,7 +393,10 @@ int main (int argc, char *argv[])
     cmd.Parse(argc, argv);
 
     NS_LOG_INFO ("Spine leaf capacity" << spineLeafCapacity);
-    NS_LOG_INFO ("load: " << load);
+    if (enableFlowFile) // with a trace, --load does not shape the traffic (it only stays as the critic's load input)
+        NS_LOG_INFO ("load: set by the flow file (--load ignored)");
+    else
+        NS_LOG_INFO ("load: drawn per episode in [" << minLoad << ", " << maxLoad << "]");
     NS_LOG_INFO ("Asym reduction factor: " << asymReduction);
     NS_LOG_INFO ("runMode is " << runModeStr);
 	NS_LOG_INFO ("Using flow file ? " << enableFlowFile);
@@ -399,7 +425,29 @@ int main (int argc, char *argv[])
         RngSeedManager::SetRun (time(NULL) % 1000000 + 1);                           
     } else {                                                                         
         RngSeedManager::SetRun (randomSeed + 1);                                     
-    }     
+    }  
+    
+    if (!enableFlowFile) // with a trace, the traffic is fixed by the file
+    {
+    double min_load = minLoad;
+    double max_load = maxLoad;
+    load = min_load;
+    if (min_load != max_load) {
+      if (min_load > max_load) {
+        double temp = max_load;
+        max_load = min_load;
+        min_load = temp;
+      }
+      Ptr<UniformRandomVariable> loadGen = CreateObject<UniformRandomVariable> ();
+      loadGen->SetAttribute("Min", DoubleValue(min_load));
+      loadGen->SetAttribute("Max", DoubleValue(max_load));
+      load = loadGen->GetValue(); 
+    }
+    }
+    if (enableFlowFile)
+        NS_LOG_INFO ("# Main traffic load = set by the flow file");
+    else
+        NS_LOG_INFO ("# Main traffic load = " << load);
 
     //***** NS3-GYM interface environment ******
     Ptr<OpenGymInterface> openGymInterface = 0;
@@ -429,6 +477,8 @@ int main (int argc, char *argv[])
     std::vector<Flow> flows[255]; //max 256 leafs
  	
     if (enableFlowFile) {
+        // The port column in trace files is unreliable (values can exceed PORT_END), so assign sequential ports.
+        int sPort = PORT_START;
         ifstream flow_stream(flowFile);
 		std::string line;
         if (flow_stream.is_open()) {
@@ -451,6 +501,8 @@ int main (int argc, char *argv[])
 					start_time = std::stof(tokens.at(2));
 					port = std::stoi(tokens.at(3));
 					flowsize = std::stoi(tokens.at(4));	
+					sPort++;
+					port = sPort;
 				}
             	// NS_LOG_INFO("adding flow "<<start_time);
             	flows[leaf_index].push_back({src, dest, start_time, port, flowsize});	
@@ -690,7 +742,7 @@ int main (int argc, char *argv[])
         {
             Ptr<Ipv4CongaRouting> congaLeaf = congaRoutingHelper.GetCongaRouting (leaves.Get (i)->GetObject<Ipv4> ());
             congaLeaf->SetLeafId (i);
-            congaLeaf->SetTDre (MicroSeconds (30));
+            congaLeaf->SetTDre (MilliSeconds (30));
             congaLeaf->SetAlpha (0.2);
             congaLeaf->SetLinkCapacity(DataRate(SPINE_LEAF_CAPACITY));
             if (runMode == CONGA || runMode == DRL)
@@ -807,7 +859,7 @@ int main (int argc, char *argv[])
 
                     // For each conga spine switch, routing entry to THIS leaf switch should be added
                     Ptr<Ipv4CongaRouting> congaSpine = congaRoutingHelper.GetCongaRouting (spines.Get (j)->GetObject<Ipv4> ());
-                    congaSpine->SetTDre (MicroSeconds (30));
+                    congaSpine->SetTDre (MilliSeconds (30));
                     congaSpine->SetAlpha (0.2);
                     congaSpine->SetLinkCapacity(DataRate(SPINE_LEAF_CAPACITY));
 
@@ -842,13 +894,27 @@ int main (int argc, char *argv[])
     else if (runMode == DRL) {
         congaRoutingHelper.setOverrideMode(true); // necessary
 
-        // initial load distribution -- TODO, generalize for N ports
-        PortChance p9 = {9, 0.5}; // 50% chance of a new flowlet being routed throught port 9
-        PortChance p10 = {10, 0.5}; // 50% chance of a new flowlet being routed throught port 10
+        if (firstLinkAsymetric && LINK_COUNT == 2)
+        {
+            // the second leaf0-spine0 link is removed above, which shifts leaf 0's uplink ports and the queue observation
+            NS_FATAL_ERROR ("DRL mode does not support firstLinkAsymetric with linkCount=2");
+        }
 
-        // Assign those probabilities for traffic taking the route leaf 1 -> leaf 0 and leaf 0 -> leaf 1
-        congaRoutingHelper.setPortProbability(1, 0, std::vector({p9, p10})); 
-        congaRoutingHelper.setPortProbability(0, 1, std::vector({p9, p10}));
+        // initial load distribution: uniform over the uplinks, which follow the SERVER_COUNT server ports
+        // (interface 0 is the loopback): port SERVER_COUNT + 1 + spine * LINK_COUNT + link
+        for (int i = 0; i < LEAF_COUNT; i++)
+        {
+            for (int j = 0; j < LEAF_COUNT; j++)
+            {
+                if (i == j) continue;
+                std::vector<PortChance> init;
+                for (int k = 0; k < SPINE_COUNT * LINK_COUNT; k++)
+                {
+                    init.push_back({SERVER_COUNT + 1 + k, 1.0 / (SPINE_COUNT * LINK_COUNT)});
+                }
+                congaRoutingHelper.setPortProbability(i, j, init);
+            }
+        }
     }
 
     //double oversubRatio = static_cast<double>(SERVER_COUNT * LEAF_SERVER_CAPACITY) / (SPINE_LEAF_CAPACITY * SPINE_COUNT * LINK_COUNT);
@@ -874,17 +940,17 @@ int main (int argc, char *argv[])
     long totalFlowSize = 0;
 	int port_s = PORT_START;
 	NS_LOG_INFO("port start : " << port_s);
-    // std::ofstream outFlowFile("generated_flows_test.txt");
+    // std::ofstream outFlowFile("generated_flows_4S4L_scen1.txt");
     for (int fromLeafId = 0; fromLeafId < LEAF_COUNT; fromLeafId ++)
     {
     	if (enableFlowFile) {
-    		port_s += install_applications_from_traffic(fromLeafId, servers, flowCount, totalFlowSize, SERVER_COUNT, START_TIME, END_TIME, applicationPauseThresh, applicationPauseTime, portSinkMap, port_s, flows[fromLeafId], portFlowSizeMap, lastScheduledFlowStartTime);
+    		port_s = install_applications_from_traffic(fromLeafId, servers, flowCount, totalFlowSize, SERVER_COUNT, START_TIME, END_TIME, applicationPauseThresh, applicationPauseTime, portSinkMap, port_s, flows[fromLeafId], portFlowSizeMap, lastScheduledFlowStartTime);
     		
     	} else {
             // if (fromLeafId > 0) {
             //     outFlowFile << "-" << std::endl;
             // }
-    		port_s += install_applications(fromLeafId, servers, /*requestRate,*/ flowCount, totalFlowSize, SERVER_COUNT, LEAF_COUNT, START_TIME, END_TIME, FLOW_LAUNCH_END_TIME, applicationPauseThresh, applicationPauseTime, filesizeVariable /*expoGen*/,  interarrivalVariable, portSinkMap, port_s, portFlowSizeMap, lastScheduledFlowStartTime/*, outFlowFile*/);	
+    		port_s = install_applications(fromLeafId, servers, /*requestRate,*/ flowCount, totalFlowSize, SERVER_COUNT, LEAF_COUNT, START_TIME, END_TIME, FLOW_LAUNCH_END_TIME, applicationPauseThresh, applicationPauseTime, filesizeVariable /*expoGen*/,  interarrivalVariable, portSinkMap, port_s, portFlowSizeMap, lastScheduledFlowStartTime/*, outFlowFile*/);	
     	}
     	NS_LOG_INFO("port after call leaf " << fromLeafId << " : " << port_s);
         
@@ -910,22 +976,24 @@ int main (int argc, char *argv[])
         myGymEnv->SetLeafCount(LEAF_COUNT);
         myGymEnv->SetSpineCount(SPINE_COUNT);
         myGymEnv->SetLinkCount(LINK_COUNT);
+        myGymEnv->SetServerCount(SERVER_COUNT);
 
         myGymEnv->SetExpectedFlowSizes(portFlowSizeMap);
         myGymEnv->SetPortSinkMap(portSinkMap);
+        myGymEnv->SetPortLeafPairs(portLeafPairMap);
         myGymEnv->SetFlowLaunchEndTime(lastScheduledFlowStartTime);
         myGymEnv->SetSimulationTimes(START_TIME, END_TIME);
 
-        // SetStopWhenNoTraffic=true tells the DRL to not train at end of simulation when no traffic is present 
-        myGymEnv->SetStopWhenNoTraffic(false);
+        myGymEnv->saveGenLoad(load);
 
-        // SetRewardShaping(x,y,z) adds to the reward at each step: a penalty x, a reward of y*fractionCompletedFlows, 
-        // and at end when all traffic is serverd z*(reward for reducing time span).
-        // This helps in aiming to reduce FCT and avoid adding time steps to avoid a zero reward (summing of steps' rewards in episode)
-        // set to 0,0,0 with SetStopWhenNoTraffic(true)
-        myGymEnv->SetRewardShaping(0.0, 0.0, 0.0);
-        // myGymEnv->SetRewardShaping(0.01, 0.5, 0.25);
-        //myGymEnv->SetRewardShaping(0.005, 0.5, 0.25);
+        // SetStopWhenNoTraffic=true tells the DRL to not train at end of simulation when no traffic is present 
+        // Training (random traffic) ends the episode once every flow is served; trace replay runs to END_TIME
+        // so that the results are written before ns3gym closes the simulator.
+        myGymEnv->SetStopWhenNoTraffic(!enableFlowFile);
+
+        myGymEnv->SetQueueObsAveraging(queueObsAvg, MilliSeconds(10));
+        myGymEnv->SetCriticExtras(criticExtras);
+        myGymEnv->SetPerDestAction(perDestAction);
     }
     
     NS_LOG_INFO ("Enabling link monitor");
@@ -1054,6 +1122,9 @@ int main (int argc, char *argv[])
     double sum_duration = 0;
     double sum_pondered_throughput = 0;
     double sum_size = 0;
+    double sum_lost_packets_rate = 0;
+    double sum_diff_packets_rate = 0;
+    int nbFlowsInStats = 0;
 
     std::string modeFilename = runModeStr;
     std::transform(modeFilename.begin(), modeFilename.end(), modeFilename.begin(), ::tolower);
@@ -1063,7 +1134,7 @@ int main (int argc, char *argv[])
     std::ofstream resFile("results_" + modeFilename + ".log");
     std::ofstream evoFile("flow_evolution_" + modeFilename + ".log");
 
-    resFile << "# src dst rx tx b t fs b.fs" << std::endl;
+    resFile << "# src dst rx tx b t fs b.fs lr dpr" << std::endl;
 
     std::vector<std::pair<int64_t, int64_t>> flowTimesNs;
     std::set<int64_t> datesNs;
@@ -1073,23 +1144,29 @@ int main (int argc, char *argv[])
     for (std::map<FlowId, FlowMonitor::FlowStats>::const_iterator iter = stats.begin (); iter != stats.end (); ++iter) {
         Ipv4FlowClassifier::FiveTuple t = classifier->FindFlow (iter->first);
         if (t.destinationPort <= 39000) { //only what is sent , not sent back
-          //NS_LOG_UNCOND("Flow ID: " << iter->first << " Src Addr " << t.sourceAddress << " Dst Addr " << t.destinationAddress);
-          //NS_LOG_UNCOND("Tx Packets = " << iter->second.txPackets);
-          //NS_LOG_UNCOND("Rx Packets = " << iter->second.rxPackets);
-          //NS_LOG_UNCOND("Lost Packets = " << iter->second.lostPackets);
-          //NS_LOG_UNCOND("Dropped Packets = " << std::accumulate(iter->second.packetsDropped.begin(), iter->second.packetsDropped.end(),0));
-          //NS_LOG_UNCOND("Dropped Bytes = " << std::accumulate(iter->second.bytesDropped.begin(), iter->second.bytesDropped.end(),0));
-          //NS_LOG_UNCOND("Start Tx: " << iter->second.timeFirstTxPacket.GetSeconds() << " Last Tx: " << iter->second.timeLastTxPacket.GetSeconds());
-          //NS_LOG_UNCOND("Start Rx: " << iter->second.timeFirstRxPacket.GetSeconds() << " Last Rx: " << iter->second.timeLastRxPacket.GetSeconds());
-          //NS_LOG_UNCOND("Start Time: " << iter->second.timeFirstTxPacket.GetSeconds() << " Time: " << iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds());
-          //NS_LOG_UNCOND("Total Size rx=" << iter->second.rxBytes << ", tx=" << iter->second.txBytes);
+          nbFlowsInStats++;
+        //   NS_LOG_UNCOND("Flow ID: " << iter->first << " Src Addr " << t.sourceAddress << " Dst Addr " << t.destinationAddress);
+        //   NS_LOG_UNCOND("Tx Packets = " << iter->second.txPackets);
+        //   NS_LOG_UNCOND("Rx Packets = " << iter->second.rxPackets);
+        //   NS_LOG_UNCOND("Lost Packets = " << iter->second.lostPackets);
+        //   NS_LOG_UNCOND("Dropped Packets = " << std::accumulate(iter->second.packetsDropped.begin(), iter->second.packetsDropped.end(),0));
+        //   NS_LOG_UNCOND("Dropped Bytes = " << std::accumulate(iter->second.bytesDropped.begin(), iter->second.bytesDropped.end(),0));
+        //   NS_LOG_UNCOND("Start Tx: " << iter->second.timeFirstTxPacket.GetSeconds() << " Last Tx: " << iter->second.timeLastTxPacket.GetSeconds());
+        //   NS_LOG_UNCOND("Start Rx: " << iter->second.timeFirstRxPacket.GetSeconds() << " Last Rx: " << iter->second.timeLastRxPacket.GetSeconds());
+        //   NS_LOG_UNCOND("Start Time: " << iter->second.timeFirstTxPacket.GetSeconds() << " Time: " << iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds());
+        //   NS_LOG_UNCOND("Total Size rx=" << iter->second.rxBytes << ", tx=" << iter->second.txBytes);
           
           double duration = iter->second.timeLastRxPacket.GetSeconds()-iter->second.timeFirstTxPacket.GetSeconds();
           // in bits
           double throughput = duration > 0 ? iter->second.rxBytes * 8.0 / duration : 0;
           double throughputKbps = throughput / 1024.0;
 
-          //NS_LOG_UNCOND("Throughput: " << throughputKbps  << " Kbps");
+          double lostPacketsRate = iter->second.txPackets > 0 ? (double) iter->second.lostPackets / iter->second.txPackets : 0;
+          double diffPacketsRate = iter->second.txPackets > 0 ? ((double) iter->second.txPackets - iter->second.rxPackets) / iter->second.txPackets : 0;
+          sum_lost_packets_rate += lostPacketsRate;
+          sum_diff_packets_rate += diffPacketsRate;
+
+        //   NS_LOG_UNCOND("Throughput: " << throughputKbps  << " Kbps");
           sum_duration += duration;
           sum_throughput += throughput;
           sum_pondered_throughput += throughput * iter->second.rxBytes;
@@ -1097,7 +1174,7 @@ int main (int argc, char *argv[])
 
           Ptr<PacketSink> sink = DynamicCast<PacketSink> (portSinkMap[t.destinationPort].Get (0));
           uint64_t sinkRx = sink->GetTotalRx();
-          //NS_LOG_UNCOND("Total Bytes Received from sink: " << sinkRx);
+        //   NS_LOG_UNCOND("Total Bytes Received from sink: " << sinkRx);
 
           // results.log format: src dst rx tx b t fs b.fs
           resFile << t.sourceAddress << " " 
@@ -1107,7 +1184,9 @@ int main (int argc, char *argv[])
                   << throughputKbps << " "
                   << duration << " "
                   << sinkRx << " "
-                  << (throughputKbps * sinkRx) << std::endl;
+                  << (throughputKbps * sinkRx) << " "
+                  << lostPacketsRate << " "
+                  << diffPacketsRate << std::endl;
 
           int64_t startTxNs = iter->second.timeFirstTxPacket.GetNanoSeconds();
           int64_t lastTxNs = iter->second.timeLastTxPacket.GetNanoSeconds();
@@ -1132,16 +1211,19 @@ int main (int argc, char *argv[])
     // genFile.close();
 
     if (num_flow > 0) {
+        NS_LOG_UNCOND("nbFlow in stats = " << nbFlowsInStats);
         NS_LOG_UNCOND("mean throughput = " << sum_throughput / num_flow);
         NS_LOG_UNCOND("pondered mean throughput = " << sum_pondered_throughput / sum_size);
         NS_LOG_UNCOND("mean duration = " << sum_duration / num_flow);
+        NS_LOG_UNCOND("mean lost packets rate = " << sum_lost_packets_rate / num_flow);
+        NS_LOG_UNCOND("mean diff packets rate = " << sum_diff_packets_rate / num_flow);
 
         // Footer for results.log: #wb=sum1/sum2, wt=sum3/sum4 , fs=sum5/sum4
         // sum1 = sum(b.fs), sum2 = sum(fs), sum3 = sum(t), sum4 = num_flow, sum5 = sum(fs)
         double wb = sum_size > 0 ? (sum_pondered_throughput / 1024.0) / sum_size : 0;
         double wt = sum_duration / num_flow;
         double fs = sum_size / num_flow;
-        resFile << "#wb=" << wb << ", wt=" << wt << " , fs=" << fs << std::endl;
+        resFile << "#wb=" << wb << ", wt=" << wt << " , fs=" << fs << ", lr=" << sum_lost_packets_rate / num_flow << ", dpr=" << sum_diff_packets_rate / num_flow << std::endl;
     }
     resFile.close();
 
@@ -1172,8 +1254,11 @@ int main (int argc, char *argv[])
 
     evoFile.close();
 
-    flowMonitor->SerializeToXmlFile(flowMonitorFilename.str (), true, true);
-    linkMonitor->OutputToFile (linkMonitorFilename.str (), &LinkMonitor::DefaultFormat);
+    if (writeFlowXml)
+    {
+        flowMonitor->SerializeToXmlFile(flowMonitorFilename.str (), true, true);
+        linkMonitor->OutputToFile (linkMonitorFilename.str (), &LinkMonitor::DefaultFormat);
+    }
     
     
     Simulator::Destroy ();
