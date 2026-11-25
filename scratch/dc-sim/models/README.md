@@ -1,6 +1,6 @@
 # Trained models
 
-The two PPO agents evaluated in deliverable D4.1. Both are `ScoreAgent` checkpoints (`ppo_cleanrl.py`): one split per
+The two evaluated PPO agents. Both are `ScoreAgent` checkpoints (`ppo_cleanrl.py`): one split per
 (source leaf, destination leaf), a linear score on the two queue depths of each path, one critic head per split.
 They read raw observations, so there is no normalization file.
 
