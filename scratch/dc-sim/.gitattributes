@@ -1,3 +1,4 @@
 # Traces are read by the simulator, whose parser rejects CRLF line endings
 traces/**/*.txt text eol=lf
 *.cleanrl_model binary
+*.sh text eol=lf
