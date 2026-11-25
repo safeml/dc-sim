@@ -594,7 +594,7 @@ Ipv4CongaRouting::RouteInput(Ptr<const Packet> p,
             portCandidates.clear();
             portCandidates.push_back(port);
           }
-          if (congestionDegree == minPortCongestion)
+          else if (congestionDegree == minPortCongestion)  // tie-break fix: no double entry
           {
             // Equally good port
             portCandidates.push_back(port);
