@@ -5,3 +5,7 @@
 !subdir/
 !scratch-simulator.cc
 !CMakeLists.txt
+
+# DRL datacenter scenario
+!dc-sim/
+dc-sim/__pycache__/
