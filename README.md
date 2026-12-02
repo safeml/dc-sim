@@ -8,7 +8,7 @@ An ns-3 simulation of a leaf-spine datacenter, used in the ANR SAFE project to c
 - **CONGA**: congestion-aware flowlet routing (`Conga`).
 - **DRL**: a PPO agent, connected through ns3-gym, replaces CONGA's uplink choice. Every 0.3 s of simulated time it sets, for each (source leaf, destination leaf) pair, the probability of sending a new flowlet to each spine. CONGA's flowlet table still applies: the probabilities are only used when a flowlet expires and a new port must be picked.
 
-Default topology: 4 leaves, 4 spines, 8 servers per leaf, one link per leaf-spine pair. Server links are 5 Mbps and leaf-spine links 10 Mbps. The link between leaf 0 and spine 0 runs at half capacity (`--firstLinkAsymetric=true`, `--asymReduction=2`), which is what makes load balancing non-trivial.
+Default topology: 4 leaves, 4 spines, 8 servers per leaf, one link per leaf-spine pair (denoted 4x4 scenario). Server links are 5 Mbps and leaf-spine links 10 Mbps. The link between leaf 0 and spine 0 runs at half capacity (`--firstLinkAsymetric=true`, `--asymReduction=2`), which is what makes load balancing non-trivial.
 
 **Load.** The load of a trace or of a training episode is the traffic each leaf offers, as a fraction of its uplink capacity with all leaf-spine links at full rate. Each server starts flows at rate load × server rate / oversubscription, where oversubscription = servers × server rate / (spines × links × spine rate): 1 for 4x4, 2 for 2x2. The half-capacity link is not taken into account, so the links of leaf 0 are loaded more than the nominal value:
 
