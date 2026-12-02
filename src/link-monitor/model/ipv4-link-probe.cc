@@ -81,6 +81,11 @@ Ipv4LinkProbe::Ipv4LinkProbe (Ptr<Node> node, Ptr<LinkMonitor> linkMonitor)
   }
 }
 
+void Ipv4LinkProbe::SetDataRate(uint32_t interface, DataRate dataRate)
+{
+    m_dataRate[interface] = dataRate;
+}
+
 void
 Ipv4LinkProbe::SetDataRateAll (DataRate dataRate)
 {

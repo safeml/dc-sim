@@ -8,9 +8,11 @@
 #include "ns3/channel.h"
 #include "ns3/node.h"
 #include "ns3/flow-id-tag.h"
+#include "ns3/random-variable-stream.h"
 #include "ipv4-conga-tag.h"
 
 #include <algorithm>
+#include <random>
 
 #define LOOPBACK_PORT 0
 
@@ -20,8 +22,11 @@ NS_LOG_COMPONENT_DEFINE("Ipv4CongaRouting");
 
 NS_OBJECT_ENSURE_REGISTERED(Ipv4CongaRouting);
 
+bool print_to_table = false;
+bool print_from_table = false;
 Ipv4CongaRouting::Ipv4CongaRouting ():
     // Parameters
+    m_override_mode (false),
     m_isLeaf (false),
     m_leafId (0),
     m_tdre (MicroSeconds(200)),
@@ -131,6 +136,53 @@ void
 Ipv4CongaRouting::EnableEcmpMode ()
 {
   m_ecmpMode = true;
+}
+
+bool
+Ipv4CongaRouting::isLeaf() {
+  return m_isLeaf;
+}
+int
+Ipv4CongaRouting::getLeafId() {
+  return m_isLeaf ? m_leafId : -1;
+}
+
+void 
+Ipv4CongaRouting::setOverrideMode(bool set) {
+  m_override_mode = set;
+}
+
+bool 
+Ipv4CongaRouting::isOverrideMode() {
+  return m_override_mode;
+}
+
+// returns a port from a list, the port is choosen randomly based on each probabilities
+int choosePortProba(std::vector<PortChance> &ports) {
+    std::random_device rd;
+    std::mt19937 gen(rd());
+    
+    if (ports.size() == 0) {
+      return -1;
+    }
+    std::vector<double> probas;
+    for (int i = 0; i < (int)ports.size(); i++) {
+      probas.push_back(ports[i].proba);
+    }
+    std::discrete_distribution<> d(probas.begin(), probas.end()); 
+
+    return ports[d(gen)].port;
+}
+
+bool
+Ipv4CongaRouting::setPortProbability(int dstLeaf, std::vector<PortChance> probabilities) {
+  NS_LOG_INFO("[leaf " << getLeafId() << "] setting port probability of leaf " << dstLeaf);
+  m_portProbas[dstLeaf] = probabilities;
+  return true;
+}
+
+std::map<uint32_t, std::vector<PortChance>> Ipv4CongaRouting::getPortProbabilities() {
+  return m_portProbas;
 }
 
 void
@@ -443,6 +495,8 @@ Ipv4CongaRouting::RouteInput(Ptr<const Packet> p,
       // Firstly, check the flowlet table to see whether there is existing flowlet
       // If not hit, determine the port based on the congestion degree of the link
 
+      // if the override mode is enabled, the port for the new flowlet is choosen based on the probability table
+      // if the port has no probability information, ECMP is used 
       // Flowlet table look up
       struct Flowlet *flowlet = NULL;
 
@@ -491,50 +545,69 @@ Ipv4CongaRouting::RouteInput(Ptr<const Packet> p,
       // 2. Prepare the candidate port
       // For a new flowlet, we pick the uplink port that minimizes the maximum of the local metric (from the local DREs)
       // and the remote metric (from the Congestion-To-Leaf Table).
-      uint32_t minPortCongestion = (std::numeric_limits<uint32_t>::max)();
-
+      // if override mode is enabled, select the port based on its probability
       std::vector<uint32_t> portCandidates;
-      std::vector<CongaRouteEntry>::iterator routeEntryItr = routeEntries.begin ();
-
-      for ( ; routeEntryItr != routeEntries.end (); ++routeEntryItr)
-      {
-        uint32_t port = (*routeEntryItr).port;
-        uint32_t localCongestion = 0;
-        uint32_t remoteCongestion = 0;
-
-        std::map<uint32_t, uint32_t>::iterator localCongestionItr = m_XMap.find (port);
-        if (localCongestionItr != m_XMap.end ())
-        {
-          localCongestion = Ipv4CongaRouting::QuantizingX (port, localCongestionItr->second);
-        }
-
-        std::map<uint32_t, std::pair<Time, uint32_t> >::iterator remoteCongestionItr =
-            (congaToLeafItr->second).find (port);
-        if (remoteCongestionItr != (congaToLeafItr->second).end ())
-        {
-          remoteCongestion = (remoteCongestionItr->second).second;
-        }
-
-        uint32_t congestionDegree = std::max (localCongestion, remoteCongestion);
-
-        if (congestionDegree < minPortCongestion)
-        {
-          // Strictly better port
-          minPortCongestion = congestionDegree;
-          portCandidates.clear();
+      NS_LOG_INFO("Port size : " << routeEntries.size ());
+      NS_LOG_INFO("Checking proba for src=" << getLeafId() << ", dst=" << destLeafId);
+      if (m_override_mode) {
+        if (m_portProbas.count(destLeafId) > 0) {
+          // dst leaf found in the probability map
+          int port = choosePortProba(m_portProbas[destLeafId]);
+          NS_LOG_INFO("Port choosen : " << port);
           portCandidates.push_back(port);
+        } else {
+          // dst leaf not found in the probability map: use ECMP
+          portCandidates.push_back(routeEntries[flowId % routeEntries.size ()].port);
+          NS_LOG_INFO("No port probability set");
         }
-        if (congestionDegree == minPortCongestion)
+      } else {
+        uint32_t minPortCongestion = (std::numeric_limits<uint32_t>::max)();
+
+          
+        std::vector<CongaRouteEntry>::iterator routeEntryItr = routeEntries.begin ();
+
+        for ( ; routeEntryItr != routeEntries.end (); ++routeEntryItr)
         {
-          // Equally good port
-          portCandidates.push_back(port);
+          uint32_t port = (*routeEntryItr).port;
+          uint32_t localCongestion = 0;
+          uint32_t remoteCongestion = 0;
+
+          std::map<uint32_t, uint32_t>::iterator localCongestionItr = m_XMap.find (port);
+          if (localCongestionItr != m_XMap.end ())
+          {
+            localCongestion = Ipv4CongaRouting::QuantizingX (port, localCongestionItr->second);
+          }
+
+          std::map<uint32_t, std::pair<Time, uint32_t> >::iterator remoteCongestionItr =
+              (congaToLeafItr->second).find (port);
+          if (remoteCongestionItr != (congaToLeafItr->second).end ())
+          {
+            remoteCongestion = (remoteCongestionItr->second).second;
+          }
+
+          uint32_t congestionDegree = std::max (localCongestion, remoteCongestion);
+
+          if (congestionDegree < minPortCongestion)
+          {
+            // Strictly better port
+            minPortCongestion = congestionDegree;
+            portCandidates.clear();
+            portCandidates.push_back(port);
+          }
+          else if (congestionDegree == minPortCongestion)  // tie-break fix: no double entry
+          {
+            // Equally good port
+            portCandidates.push_back(port);
+          }
         }
       }
 
+      NS_LOG_INFO("portCandidates size: " << portCandidates.size());
       // 3. Select one port from all those candidate ports
       if (flowlet != NULL &&
             std::find(portCandidates.begin (), portCandidates.end (), flowlet->port) != portCandidates.end ())
       {
+        NS_LOG_INFO("Using cached flowlet port");
         // Prefer the port cached in flowlet table
         selectedPort = flowlet->port;
         // Activate the flowlet entry again
@@ -805,6 +878,21 @@ Ipv4CongaRouting::SetIpv4 (Ptr<Ipv4> ipv4)
 {
   NS_LOG_LOGIC (this << "Setting up Ipv4: " << ipv4);
   m_ipv4 = ipv4;
+}
+
+ std::map<uint32_t, std::map<uint32_t, std::pair<Time, uint32_t>>>*
+ Ipv4CongaRouting::getToTable() {
+		return &m_congaToLeafTable;
+}
+
+void
+Ipv4CongaRouting::setPrintToTable(bool set) {
+	print_to_table = set;
+}
+
+void
+Ipv4CongaRouting::setPrintFromTable(bool set) {
+	print_from_table = set;
 }
 
 }
