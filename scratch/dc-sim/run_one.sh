@@ -13,16 +13,21 @@
 #   for i in $(seq 1 16); do echo "out Conga $i Conga --enableFlowFile=true --flowFile=$T"; done | xargs -P 8 -L 1 ./run_one.sh
 # With xargs -L 1 a line must not end with a space (e.g. an empty variable), or it is joined with the next line.
 #
-# Environment: NS3_ROOT (ns-3 tree, default ~/conga-lb-ns3.39), PROG (scratch program, default dc-sim),
+# Environment: NS3_ROOT (ns-3 tree, default: the tree holding this script in scratch/<folder>, else ~/dc-sim), PROG (scratch program, default dc-sim),
 # PY (Python with ns3gym, default: the python3 of the active venv, or the first on PATH),
 # SRC (folder holding eval_policy.py and ppo_cleanrl.py, default $NS3_ROOT/scratch/$PROG), TMO (timeout per run in s, default 3600).
 OUT=$(realpath -m "$1"); LBL=$2; i=$3; MODE=$4; shift 4
-NS3_ROOT=${NS3_ROOT:-$HOME/conga-lb-ns3.39}; PROG=${PROG:-dc-sim}
+if [ -z "$NS3_ROOT" ]; then
+  NS3_ROOT=$(realpath -m "$(dirname "$(realpath "$0")")/../..")
+  [ -x "$NS3_ROOT/ns3" ] || NS3_ROOT=$HOME/dc-sim   # a copy of this script outside an ns-3 tree
+fi
+PROG=${PROG:-dc-sim}
 PY=${PY:-$(command -v python3)}; SRC=${SRC:-$NS3_ROOT/scratch/$PROG}; TMO=${TMO:-3600}
 if [ "$MODE" = policy ] && ! "$PY" -c "import ns3gym, gym, torch, tyro, numpy" 2>/dev/null; then
   echo "run_one.sh: '$PY' lacks ns3gym, gym, torch, tyro or numpy; activate the venv or set PY" >&2; exit 1
 fi
 BIN=$NS3_ROOT/build/scratch/$PROG/ns3.39-$PROG-default
+[ -x "$BIN" ] || { echo "run_one.sh: no simulator at $BIN; build it (./ns3 build) or set NS3_ROOT" >&2; exit 1; }
 T=$OUT/run_${LBL}_$i
 mkdir -p "$T"; cd "$T" || exit 1
 rm -f "$T"/results_*.log   # a reused folder must not report the previous run
