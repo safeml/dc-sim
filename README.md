@@ -10,6 +10,13 @@ An ns-3 simulation of a leaf-spine datacenter, used in the ANR SAFE project to c
 
 Default topology: 4 leaves, 4 spines, 8 servers per leaf, one link per leaf-spine pair. Server links are 5 Mbps and leaf-spine links 10 Mbps. The link between leaf 0 and spine 0 runs at half capacity (`--firstLinkAsymetric=true`, `--asymReduction=2`), which is what makes load balancing non-trivial.
 
+**Load.** The load of a trace or of a training episode is the traffic each leaf offers, as a fraction of its uplink capacity with all leaf-spine links at full rate. Each server starts flows at rate load × server rate / oversubscription, where oversubscription = servers × server rate / (spines × links × spine rate): 1 for 4x4, 2 for 2x2. The half-capacity link is not taken into account, so the links of leaf 0 are loaded more than the nominal value:
+
+| Nominal load | Leaf 0, 4x4 (35 of 40 Mbps) | Leaf 0, 2x2 (15 of 20 Mbps) |
+|---|---|---|
+| 0.5 | 0.57 | 0.67 |
+| 0.7 | 0.80 | 0.93 |
+
 ## Contents
 
 | Path | What it is |

@@ -14,6 +14,8 @@ among the servers of the other leaves); the agents never saw them during trainin
 | `4x4/trace_4x4_load0.5_seed1052.txt` | 4x4 | 0.5 | 1130 |
 | `4x4/trace_4x4_load0.7_seed1070.txt` | 4x4 | 0.7 | 1631 |
 
+The load is the nominal value, computed with all links at full capacity; leaf 0 is loaded more (see "Load" in the main README).
+
 The `_eval` traces are the original evaluation traces. The others are held-out traces and can be regenerated
 exactly with `gen_trace.py` (repository root):
 
