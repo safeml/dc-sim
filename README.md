@@ -20,14 +20,62 @@ Default topology: 4 leaves, 4 spines, 8 servers per leaf, one link per leaf-spin
 | `eval_policy.py`, `run_one.sh` | Benchmark: one run per process, runs in parallel |
 | `generate_ppo_traces.py` | Sequential evaluation of a checkpoint |
 | `gen_trace.py` | Writes traffic traces with the training traffic generator |
-| `models/` | Already trained 2x2 and 4x4 agents ([models/README.md](models/README.md)) |
-| `traces/` | The traces used for the evaluation ([traces/README.md](traces/README.md)) |
+| `models/` | Already trained 2x2 and 4x4 agents ([models/README.md](scratch/dc-sim/models/README.md)) |
+| `traces/` | The traces used for the evaluation ([traces/README.md](scratch/dc-sim/traces/README.md)) |
 
 ## Setup
 
-For installing ns-3 with ns3-gym and the Python environment for PPO, refer to [safeml/sdwan](https://github.com/safeml/sdwan), where the same tools are used for an SD-WAN use case.
+The repository is a complete ns-3.39 tree that already contains the CONGA module (`src/conga-routing`). The ns3-gym (the `opengym` module) has to be added. Tested on Ubuntu 22.04 and 24.04.
 
-Build with `./ns3 build` (or `./ns3 build scratch/dc-sim/dc-sim` if another scratch program makes `dc-sim` ambiguous).
+### 1. System packages
+
+```bash
+sudo apt install g++ cmake ninja-build git pkg-config libzmq5 libzmq3-dev libprotobuf-dev protobuf-compiler
+```
+
+The Python side needs Python 3.10 or 3.11 (ns3gym needs numpy 1.23, which has no packages for Python 3.12):
+
+- Ubuntu 22.04 (Python 3.10): `sudo apt install python3-venv`
+- Ubuntu 24.04 (Python 3.12): install 3.11 alongside it
+
+  ```bash
+  sudo add-apt-repository ppa:deadsnakes/ppa
+  sudo apt install python3.11 python3.11-venv
+  ```
+
+### 2. ns-3 with ns3-gym
+
+Clone this repository, then from its root:
+
+```bash
+git clone https://github.com/safeml/ns3-gym.git contrib/opengym
+git -C contrib/opengym checkout sdwan
+./ns3 configure
+./ns3 build
+```
+
+`./ns3 configure` must list `opengym` and `conga-routing` among the modules to be built; it also generates the protobuf messages that the ns3gym Python package needs. After changing the scenario, `./ns3 build scratch/dc-sim/dc-sim` rebuilds only it.
+
+### 3. Python environment
+
+From the root of the clone:
+
+```bash
+python3.11 -m venv ~/dcsim-venv        # python3 on Ubuntu 22.04
+source ~/dcsim-venv/bin/activate
+pip install ./contrib/opengym/model/ns3gym
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install tyro "tensorboard<2.20" "protobuf==3.20.3" "numpy==1.23.5"
+```
+
+Activate the venv in every new shell before running the Python scripts or `run_one.sh`. The versions are pinned because of ns3gym: its code uses `np.float` and `np.int`, which numpy 1.24 removed, and its generated protobuf code needs protobuf 3.20 (tensorboard 2.20 and later need protobuf 6 or later). The CPU build of torch is enough: the models are small and the simulator is the bottleneck.
+
+### 4. Check
+
+```bash
+./ns3 run "dc-sim --runMode=Conga --leafCount=2 --spineCount=2 --randomSeed=1 --simSeed=1 --enableFlowFile=true --flowFile=$PWD/scratch/dc-sim/traces/2x2/trace_2x2_load0.5_eval.txt"
+tail -n 1 results_conga.log      # ... wt=1.32839 ... (mean FCT in seconds)
+```
 
 ## Running the baselines
 
@@ -128,7 +176,7 @@ Evaluation replays a fixed traffic trace with each scheme and compares the mean 
 
 ### Traces
 
-The evaluation traces are in `traces/2x2` and `traces/4x4` ([traces/README.md](traces/README.md)): `trace_<L>x<S>_load0.5_eval.txt` is the main trace of each topology, the others are held-out traces. To generate another one with the same generator as the training traffic:
+The evaluation traces are in `traces/2x2` and `traces/4x4` ([traces/README.md](scratch/dc-sim/traces/README.md)): `trace_<L>x<S>_load0.5_eval.txt` is the main trace of each topology, the others are held-out traces. To generate another one with the same generator as the training traffic:
 
 ```bash
 python3 gen_trace.py <load> <seed> <out>                 # 4x4, e.g. gen_trace.py 0.5 1051 trace.txt
@@ -146,7 +194,7 @@ The topology is never read from the trace. Pass it with the simulator flags (`--
 - Mode `Conga` or `ECMP`: the simulator alone, with `--randomSeed=<run> --simSeed=<run>`. The arguments are simulator flags.
 - Mode `policy`: `eval_policy.py` through ns3-gym. The arguments are `eval_policy.py` flags.
 
-Activate the Python environment that has `ns3gym` before running (`source <venv>/bin/activate`), or set `PY=<venv>/bin/python`. Environment variables: `NS3_ROOT` (ns-3 tree, default `~/conga-lb-ns3.39`), `PROG` (program name, default `dc-sim`), `PY` (Python with `ns3gym`, default the `python3` of the active venv), `SRC` (folder holding `eval_policy.py` and `ppo_cleanrl.py`, default `$NS3_ROOT/scratch/$PROG`) and `TMO` (timeout per run in seconds, default 3600). The script calls the built binary directly, so build first. Use absolute paths without spaces for the trace and the checkpoint.
+Activate the Python environment that has `ns3gym` before running (`source <venv>/bin/activate`), or set `PY=<venv>/bin/python`. Environment variables: `NS3_ROOT` (ns-3 tree, default: the tree that holds `run_one.sh`), `PROG` (program name, default `dc-sim`), `PY` (Python with `ns3gym`, default the `python3` of the active venv), `SRC` (folder holding `eval_policy.py` and `ppo_cleanrl.py`, default `$NS3_ROOT/scratch/$PROG`) and `TMO` (timeout per run in seconds, default 3600). The script calls the built binary directly, so build first. Use absolute paths without spaces for the trace and the checkpoint.
 
 ```bash
 chmod +x run_one.sh   # once, if the checkout did not keep the executable bit
