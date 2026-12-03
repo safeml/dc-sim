@@ -89,7 +89,7 @@ Ipv4CongaRoutingHelper::setOverrideMode(bool set) {
 	for (auto routing : allRoutings) {
 			if (routing->isLeaf())  {
 				NS_LOG_INFO("Enabling override mode for leaf " << routing->getLeafId());
-				routing->setOverrideMode(true);
+				routing->setOverrideMode(set);
 			}
 	}
 }
