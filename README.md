@@ -406,3 +406,9 @@ DRL halves ECMP's FCT and beats CONGA at load 0.7. In the last row, 113 of the 5
 - The step time (0.3 s, not a command-line flag), `--EndTime` (60 s) and `num_steps` (200) in the Python scripts must be changed together.
 - `--seed` does not make training reproducible, because the simulator takes its run number from the clock.
 - The code runs on Linux only (`ppo_cleanrl.py` uses `os.sched_setaffinity`). Scripts and traces copied through Windows may get CRLF line endings; convert them back (`sed -i 's/\r$//' <file>`) before use.
+
+## License
+
+ns-3, ns3-gym and this scenario are distributed under the GNU General Public License v2; see `LICENSE` at the repository root.
+
+The CONGA module (`src/conga-routing`) is ported to ns-3.39 from [ns3-load-balance](https://github.com/snowzjx/ns3-load-balance) (GPL v2), with bug fixes. CONGA itself is described in M. Alizadeh et al., "CONGA: Distributed congestion-aware load balancing for datacenters", ACM SIGCOMM 2014.
