@@ -2,7 +2,7 @@
 
 ## What this is
 
-An ns-3 simulation of a leaf-spine datacenter, used in the ANR SAFE project to compare load-balancing schemes on TCP flow completion time (FCT):
+An ns-3 simulation of a leaf-spine datacenter, used in the [ANR SAFE project](https://safeml.github.io/) to compare load-balancing schemes on TCP flow completion time (FCT):
 
 - **ECMP**: per-flow hashing.
 - **CONGA**: congestion-aware flowlet routing (`Conga`).
